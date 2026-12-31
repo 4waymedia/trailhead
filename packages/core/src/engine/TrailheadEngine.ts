@@ -793,6 +793,78 @@ export class TrailheadEngine {
     };
   }
 
+  listTasks(projectId: string): Task[] {
+    const rows = this.db
+      .prepare("SELECT * FROM tasks WHERE project_id = ? ORDER BY priority ASC, created_at ASC")
+      .all(projectId) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      id: row.id as string,
+      project_id: row.project_id as string,
+      lane_id: row.lane_id as string | null,
+      build_plan_id: row.build_plan_id as string | null,
+      title: row.title as string,
+      description: row.description as string,
+      task_type: row.task_type as Task["task_type"],
+      scope_origin: row.scope_origin as Task["scope_origin"],
+      discovery_source: row.discovery_source as Task["discovery_source"],
+      priority: row.priority as Task["priority"],
+      status: row.status as Task["status"],
+      verification: row.verification as Task["verification"],
+      acceptance_criteria: JSON.parse(row.acceptance_criteria_json as string),
+      estimated_effort: row.estimated_effort as number | null,
+      actual_effort: row.actual_effort as number | null,
+      revision: row.revision as number,
+      created_at: row.created_at as string,
+      updated_at: row.updated_at as string,
+    }));
+  }
+
+  listActiveMemories(projectId: string, laneId?: string | null): Memory[] {
+    const rows = laneId
+      ? (this.db
+          .prepare(
+            `SELECT * FROM memories WHERE project_id = ? AND status = 'active' AND (lane_id = ? OR lane_id IS NULL)
+             ORDER BY created_at DESC`
+          )
+          .all(projectId, laneId) as Array<Record<string, unknown>>)
+      : (this.db
+          .prepare("SELECT * FROM memories WHERE project_id = ? AND status = 'active' ORDER BY created_at DESC")
+          .all(projectId) as Array<Record<string, unknown>>);
+
+    return rows.map((r) => ({
+      id: r.id as string,
+      project_id: r.project_id as string,
+      lane_id: r.lane_id as string | null,
+      kind: r.kind as Memory["kind"],
+      content: r.content as string,
+      authority: r.authority as Memory["authority"],
+      verification_status: r.verification_status as Memory["verification_status"],
+      source_type: r.source_type as Memory["source_type"],
+      source_session_id: r.source_session_id as string | null,
+      evidence_ids: JSON.parse(r.evidence_ids_json as string),
+      applies_to: JSON.parse(r.applies_to_json as string),
+      tags: JSON.parse(r.tags_json as string),
+      is_private: Boolean(r.is_private),
+      status: r.status as Memory["status"],
+      superseded_by: r.superseded_by as string | null,
+      created_at: r.created_at as string,
+      last_verified_at: r.last_verified_at as string | null,
+    }));
+  }
+
+  getTaskDependencies(taskId: string): string[] {
+    const rows = this.db
+      .prepare("SELECT depends_on_task_id FROM task_dependencies WHERE task_id = ?")
+      .all(taskId) as Array<{ depends_on_task_id: string }>;
+    return rows.map((r) => r.depends_on_task_id);
+  }
+
+  listActiveSessions(projectId: string): Array<Record<string, unknown>> {
+    return this.db
+      .prepare("SELECT * FROM agent_sessions WHERE project_id = ? AND status = 'active'")
+      .all(projectId) as Array<Record<string, unknown>>;
+  }
+
   /**
    * Computes a canonical SHA-256 hash of logical project state (independent of SQLite page bytes).
    */
