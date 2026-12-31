@@ -27,6 +27,9 @@ AI-assisted development suffers from context lock-in, repeated failed approaches
 
 ## 2. Core Ruleset & Technical Corrections
 
+> **Foundational Rule:** *Store knowledge once. Assign it a stable identity. Reference it wherever needed. Resolve it at the appropriate level of detail when required.*
+> Both **Trailhead Desktop**, **Trailhead MCP**, and **Trailhead Bot** share the same canonical entities by stable ID and resolve summaries or full details on demand (progressive L0–L5 resolution).
+
 1. **Internal Session UUIDs + Structured `running_context`:**
    - Use internal UUIDs for `AgentSession` and `ChatContext`, mapped to external client `chat_id`s.
    - Store a capped, structured `running_context` JSON object—plus **periodic durable updates** (not only on session end) so unexpected crashes never lose state.
