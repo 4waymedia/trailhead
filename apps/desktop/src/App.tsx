@@ -36,9 +36,67 @@ type NavSection =
 
 const API_BASE = "http://127.0.0.1:4318";
 
+const DEMO_TOUR_STEPS: Array<{ id: NavSection; title: string; description: string }> = [
+  {
+    id: "overview",
+    title: "Project Overview",
+    description:
+      "Your Mission Control view: track Build Plan completion, verified vs. blocked tasks, active AI agents, and items needing attention in real time.",
+  },
+  {
+    id: "tasks",
+    title: "Classified Tasks",
+    description:
+      "Every task separates type (feature, bug, fix) from scope origin (baseline, expansion, unplanned) and requires verified completion—not just 'AI says done'.",
+  },
+  {
+    id: "lanes",
+    title: "Work Lanes",
+    description:
+      "Lanes isolate parallel workstreams (like Road network or Flight training) so multiple AI agents can work simultaneously without stepping on each other.",
+  },
+  {
+    id: "agents",
+    title: "Active Agents & Handoffs",
+    description:
+      "Monitor live Claude, Codex, and local model sessions, their WorkClaim file locks, and hand off stuck lanes without re-explaining context.",
+  },
+  {
+    id: "memory",
+    title: "Provenance-Ranked Memory",
+    description:
+      "Searchable architectural decisions and constraints ranked by authority (user mandate vs. agent observation) so agents never repeat failed attempts.",
+  },
+  {
+    id: "rules",
+    title: "Rules & Conflict Resolution",
+    description:
+      "View the active project ruleset and resolve any concurrent offline edits or rule conflicts flagged by the event journal.",
+  },
+  {
+    id: "timeline",
+    title: "Rule & Event Timeline",
+    description:
+      "Audit every immutable rule switch—when it changed, why it changed, and which version was active at any checkpoint.",
+  },
+  {
+    id: "checkpoints",
+    title: "Project Checkpoints",
+    description:
+      "Save named, verified states (linking rule version, Git revision, and event frontier) so you can compare what changed since your last working build.",
+  },
+  {
+    id: "reports",
+    title: "Insights & Reports",
+    description:
+      "Generate deterministic executive summaries, standups, scope-expansion metrics, and failure analyses directly from the Core Engine.",
+  },
+];
+
 export default function App() {
   const [nav, setNav] = useState<NavSection>("overview");
   const [showStartScreen, setShowStartScreen] = useState(true);
+  const [tourStep, setTourStep] = useState<number | null>(null);
   const [demoMode, setDemoMode] = useState(true);
   const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([{ id: "gps_rally", name: "GPS Rally" }]);
   const [selectedProjectId, setSelectedProjectId] = useState("gps_rally");
@@ -260,7 +318,13 @@ export default function App() {
           return (
             <button
               key={item.id}
-              onClick={() => setNav(item.id)}
+              onClick={() => {
+                setNav(item.id);
+                if (tourStep !== null) {
+                  const idx = DEMO_TOUR_STEPS.findIndex((s) => s.id === item.id);
+                  if (idx !== -1) setTourStep(idx);
+                }
+              }}
               className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition ${
                 active ? "bg-blue-600 text-white" : "text-slate-300 hover:bg-slate-800 hover:text-white"
               }`}
@@ -301,6 +365,8 @@ export default function App() {
             <button
               onClick={() => {
                 setDemoMode(true);
+                setNav("overview");
+                setTourStep(0);
                 setShowStartScreen(false);
               }}
               className="text-left p-5 rounded-2xl border border-slate-700 bg-slate-800/60 hover:bg-slate-800 hover:border-blue-500/60 transition group"
@@ -316,6 +382,7 @@ export default function App() {
             <button
               onClick={async () => {
                 setDemoMode(false);
+                setTourStep(null);
                 setShowStartScreen(false);
                 try {
                   const res = await fetch(`${API_BASE}/api/projects`);
@@ -446,6 +513,55 @@ export default function App() {
         </header>
 
         <main className="flex-1 overflow-y-auto p-6 space-y-6">
+          {demoMode && tourStep !== null && DEMO_TOUR_STEPS[tourStep] && (
+            <div className="bg-blue-600 text-white rounded-2xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-blue-100">
+                  Demo Walkthrough · Step {tourStep + 1} of {DEMO_TOUR_STEPS.length} — {DEMO_TOUR_STEPS[tourStep]!.title}
+                </div>
+                <p className="text-sm text-white/95 mt-0.5">{DEMO_TOUR_STEPS[tourStep]!.description}</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  disabled={tourStep === 0}
+                  onClick={() => {
+                    const prev = Math.max(0, tourStep - 1);
+                    setTourStep(prev);
+                    setNav(DEMO_TOUR_STEPS[prev]!.id);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 disabled:opacity-40 text-xs font-medium"
+                >
+                  Previous
+                </button>
+                {tourStep < DEMO_TOUR_STEPS.length - 1 ? (
+                  <button
+                    onClick={() => {
+                      const next = tourStep + 1;
+                      setTourStep(next);
+                      setNav(DEMO_TOUR_STEPS[next]!.id);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-white text-blue-700 hover:bg-blue-50 text-xs font-semibold"
+                  >
+                    Next Screen &gt;
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => setTourStep(null)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-400 text-slate-900 hover:bg-emerald-300 text-xs font-semibold"
+                  >
+                    Finish Tour
+                  </button>
+                )}
+                <button
+                  onClick={() => setTourStep(null)}
+                  className="px-2.5 py-1.5 rounded-lg text-xs text-blue-100 hover:text-white"
+                >
+                  Skip
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between">
             <h1 className="text-2xl font-bold tracking-tight capitalize">
               {nav === "overview" ? "Project overview" : nav}
