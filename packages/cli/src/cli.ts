@@ -1,5 +1,13 @@
 #!/usr/bin/env node
-import { TrailheadEngine, compileWorkContext, type ContextProfile } from "@trailhead/core";
+import {
+  TrailheadEngine,
+  compileWorkContext,
+  createCheckpoint,
+  exportAiFiles,
+  generateReport,
+  type ContextProfile,
+  type ReportType,
+} from "@trailhead/core";
 
 function parseArgs(argv: string[]) {
   const [command = "help", ...rest] = argv;
@@ -27,8 +35,11 @@ function main() {
         "Commands:",
         "  state   --project <id> [--db <path>]",
         "  context --project <id> [--task <id>] [--profile <p>] [--budget <n>]",
-        "  search  --project <id> --query <text>",
-        "  verify  --project <id> [--db <path>]",
+        "  search     --project <id> --query <text>",
+        "  report     --project <id> [--type executive_summary|standup|scope_expansion|failure_analysis|direction_history]",
+        "  export     --project <id> [--dir <path>]",
+        "  checkpoint --project <id> --name <name>",
+        "  verify     --project <id> [--db <path>]",
       ].join("\n")
     );
     return;
@@ -75,6 +86,18 @@ function main() {
         return;
       }
       console.log(JSON.stringify(engine.searchMemories(projectId, flags.query), null, 2));
+    } else if (command === "report") {
+      const report = generateReport(engine, projectId, (flags.type as ReportType | undefined) ?? "executive_summary");
+      console.log(report.markdown);
+    } else if (command === "export") {
+      console.log(JSON.stringify(exportAiFiles(engine, projectId, flags.dir ?? "."), null, 2));
+    } else if (command === "checkpoint") {
+      if (!flags.name) {
+        console.error("Error: --name <name> is required.");
+        process.exitCode = 1;
+        return;
+      }
+      console.log(JSON.stringify(createCheckpoint(engine, { project_id: projectId, name: flags.name }), null, 2));
     } else if (command === "verify") {
       console.log(
         JSON.stringify(
