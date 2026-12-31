@@ -6,3 +6,6 @@ export * from "./engine/TrailheadEngine.js";
 export * from "./context/ContextCompiler.js";
 export * from "./memory/CompactionEngine.js";
 export * from "./git/GitIntegration.js";
+export * from "./reports/ReportEngine.js";
+export * from "./exports/AiFileCompiler.js";
+export * from "./checkpoints/CheckpointEngine.js";

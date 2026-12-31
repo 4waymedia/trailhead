@@ -15,8 +15,12 @@ import {
   TrailheadEngine,
   VerificationStatusSchema,
   compactRunningContext,
+  compareCheckpoints,
   compileWorkContext,
+  createCheckpoint,
   detectUntrackedWork,
+  exportAiFiles,
+  generateReport,
 } from "@trailhead/core";
 import { z } from "zod";
 
@@ -703,6 +707,76 @@ export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
     },
     async ({ project_id, repo_path }) => {
       return jsonResult(detectUntrackedWork(engine, project_id, repo_path));
+    }
+  );
+
+  // --- Phase 5: Reporting, Managed AI File Exports & Checkpoints ---
+
+  server.tool(
+    "generate_report",
+    "Generate a deterministic project report (executive_summary, standup, scope_expansion, failure_analysis, direction_history).",
+    {
+      project_id: z.string().min(1),
+      report_type: z
+        .enum(["executive_summary", "standup", "scope_expansion", "failure_analysis", "direction_history"])
+        .default("executive_summary"),
+    },
+    async ({ project_id, report_type }) => {
+      const report = generateReport(engine, project_id, report_type);
+      return { content: [{ type: "text", text: report.markdown }] };
+    }
+  );
+
+  server.tool(
+    "export_ai_files",
+    "Compile DB state into CLAUDE.md, AGENTS.md, .agents/, BLUEPRINT.md, and SUMMARY.md (preserving user-authored content outside managed sections).",
+    {
+      project_id: z.string().min(1),
+      target_dir: z.string().min(1),
+    },
+    async ({ project_id, target_dir }) => {
+      return jsonResult(exportAiFiles(engine, project_id, target_dir));
+    }
+  );
+
+  server.tool(
+    "create_checkpoint",
+    "Capture a named development checkpoint with rule version, Git revision, and event frontier.",
+    {
+      project_id: z.string().min(1),
+      checkpoint_id: z.string().optional(),
+      name: z.string().min(1),
+      build_plan_id: z.string().nullable().optional(),
+      git_revision: z.string().nullable().optional(),
+      verification_status: VerificationStatusSchema.optional(),
+      artifact_ids: z.array(z.string()).optional(),
+    },
+    async (args) => {
+      return jsonResult(createCheckpoint(engine, args));
+    }
+  );
+
+  server.tool(
+    "compare_checkpoints",
+    "Compare two checkpoints to see rule changes and events recorded in between.",
+    {
+      from_checkpoint_id: z.string().min(1),
+      to_checkpoint_id: z.string().min(1),
+    },
+    async ({ from_checkpoint_id, to_checkpoint_id }) => {
+      return jsonResult(compareCheckpoints(engine, from_checkpoint_id, to_checkpoint_id));
+    }
+  );
+
+  server.tool(
+    "verify_integrity",
+    "Verify projection hash and report open conflicts.",
+    { project_id: z.string().min(1) },
+    async ({ project_id }) => {
+      return jsonResult({
+        projection_hash: engine.computeProjectionHash(),
+        open_conflicts: engine.getOpenConflicts(project_id),
+      });
     }
   );
 

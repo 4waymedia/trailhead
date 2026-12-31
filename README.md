@@ -79,11 +79,11 @@ trailhead/
 | :--- | :--- | :--- |
 | **0 — Specification** | Schemas, invariants, event envelope, conflict policy & GPS Rally fixture | Complete |
 | **1 — Foundation** | `node:sqlite` + FTS5, transactional event journal, deterministic replay & conflict detection | Complete |
-| **2 — Working MCP & CLI** | `@trailhead/mcp`, `@trailhead/cli`, `get_work_context` profiles & `WorkClaim` collisions | In PR (`phase-2/mcp-and-cli`) |
-| **3 — Engineering Memory** | Compaction, provenance/authority scoring, `switch_rule` & handoffs | Planned |
-| **4 — Coordination & Git** | Git worktree integration, directed dependencies & acceptance verification | Planned |
-| **5 — Reporting & Exports** | Effort-weighted metrics, managed `CLAUDE.md` / `.agents/` compiler & checkpoints | Planned |
-| **6 — Trailhead Desktop** | Tauri 2 + Rust control center, timeline, lane tree & live agent monitors | Planned |
+| **2 — Working MCP & CLI** | `@trailhead/mcp`, `@trailhead/cli`, `get_work_context` profiles & `WorkClaim` collisions | Complete |
+| **3 — Engineering Memory** | Compaction, provenance/authority scoring, `switch_rule` & handoffs | Complete |
+| **4 — Coordination & Git** | Git worktree integration, directed dependencies & acceptance verification | Complete |
+| **5 — Reporting & Exports** | Effort-weighted metrics, managed `CLAUDE.md` / `.agents/` compiler & checkpoints | Complete |
+| **6 — Trailhead Desktop** | Tauri 2 + Rust control center, timeline, lane tree & live agent monitors | Next |
 | **7 — Cloud Sync** | Multi-device immutable JSONL segment replication & conflict UI | Planned |
 | **8 — Publishing** | Sanitized read-only bundles & CDN/S3 integration | Planned |
 | **9 — Intelligence** | Optional embeddings (`sqlite-vec`), local models & semantic compression | Planned |
