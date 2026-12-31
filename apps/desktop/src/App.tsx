@@ -32,7 +32,8 @@ type NavSection =
   | "rules"
   | "timeline"
   | "checkpoints"
-  | "reports";
+  | "reports"
+  | "settings";
 
 const API_BASE = "http://127.0.0.1:4318";
 
@@ -111,6 +112,10 @@ export default function App() {
   const [bootDesc, setBootDesc] = useState("");
   const [bootDir, setBootDir] = useState("");
   const [bootResult, setBootResult] = useState<string | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [bootLoading, setBootLoading] = useState(false);
+  const [ownerName, setOwnerName] = useState("Paul Gemignani");
+  const [ownerRole, setOwnerRole] = useState("Project owner");
   const [liveStatus, setLiveStatus] = useState<"demo" | "connected" | "offline">("demo");
 
   const fetchLive = async (targetProjectId = selectedProjectId) => {
@@ -238,27 +243,46 @@ export default function App() {
   const handleBootstrapProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bootName.trim()) return;
+    setBootError(null);
+    setBootResult(null);
+    setBootLoading(true);
     const projectId = bootName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
-    const res = await fetch(`${API_BASE}/api/projects/bootstrap`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        project_id: projectId,
-        name: bootName.trim(),
-        description: bootDesc.trim(),
-        target_dir: bootDir.trim() || undefined,
-      }),
-    });
-    if (res.ok) {
+    try {
+      const res = await fetch(`${API_BASE}/api/projects/bootstrap`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          project_id: projectId,
+          name: bootName.trim(),
+          description: bootDesc.trim(),
+          target_dir: bootDir.trim() || undefined,
+        }),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        setBootError(errBody.error ?? `Server returned HTTP ${res.status}`);
+        return;
+      }
       const json = (await res.json()) as { project_id: string; written_files: string[] };
       setDemoMode(false);
+      setTourStep(null);
       setSelectedProjectId(json.project_id);
       setBootResult(
         json.written_files.length > 0
           ? `Bootstrapped ${json.project_id} & wrote ${json.written_files.length} AI files.`
           : `Bootstrapped ${json.project_id}.`
       );
+      setBootName("");
+      setBootDesc("");
+      setBootDir("");
       await fetchLive(json.project_id);
+      setShowBootstrap(false);
+    } catch {
+      setBootError(
+        `Could not reach Core API at ${API_BASE}. Make sure @trailhead/server is running (or rebuild the Tauri installer).`
+      );
+    } finally {
+      setBootLoading(false);
     }
   };
 
@@ -444,6 +468,7 @@ export default function App() {
           <button
             onClick={() => {
               setBootResult(null);
+              setBootError(null);
               setShowBootstrap(true);
             }}
             className="w-full mb-5 px-3 py-1.5 rounded-lg border border-slate-700/80 text-xs font-medium text-slate-300 hover:bg-slate-800 flex items-center justify-center gap-1.5"
@@ -469,18 +494,33 @@ export default function App() {
           {navGroup("Insights", [{ id: "reports", label: "Reports", icon: BarChart3 }])}
         </div>
 
-        <div className="pt-4 border-t border-slate-800 space-y-3">
-          <div className="flex items-center gap-2.5 px-2 text-sm text-slate-400">
+        <div className="pt-4 border-t border-slate-800 space-y-2">
+          <button
+            onClick={() => setNav("settings")}
+            className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-sm transition ${
+              nav === "settings" ? "bg-blue-600 text-white" : "text-slate-400 hover:bg-slate-800 hover:text-white"
+            }`}
+          >
             <Settings className="w-4 h-4" />
             <span>Settings</span>
-          </div>
-          <div className="flex items-center gap-2.5 px-2">
-            <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-xs font-bold">PG</div>
-            <div>
-              <div className="text-sm font-medium leading-tight">Paul Gemignani</div>
-              <div className="text-xs text-slate-400">Project owner</div>
+          </button>
+          <button
+            onClick={() => setNav("settings")}
+            className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-left hover:bg-slate-800 transition"
+          >
+            <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-xs font-bold shrink-0">
+              {ownerName
+                .split(" ")
+                .map((p) => p[0])
+                .join("")
+                .slice(0, 2)
+                .toUpperCase() || "PG"}
             </div>
-          </div>
+            <div className="min-w-0">
+              <div className="text-sm font-medium leading-tight truncate">{ownerName}</div>
+              <div className="text-xs text-slate-400 truncate">{ownerRole}</div>
+            </div>
+          </button>
         </div>
       </aside>
 
@@ -846,6 +886,36 @@ export default function App() {
               </span>
             </div>
           )}
+
+          {nav === "settings" && (
+            <div className="bg-white rounded-xl border border-slate-200 p-6 max-w-xl space-y-5">
+              <div>
+                <h2 className="text-base font-semibold mb-1">Owner Profile</h2>
+                <p className="text-xs text-slate-500 mb-3">Used to attribute rule approvals, checkpoints, and conflict resolutions.</p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <input
+                    value={ownerName}
+                    onChange={(e) => setOwnerName(e.target.value)}
+                    placeholder="Owner name"
+                    className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                  />
+                  <input
+                    value={ownerRole}
+                    onChange={(e) => setOwnerRole(e.target.value)}
+                    placeholder="Role"
+                    className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                  />
+                </div>
+              </div>
+              <div className="pt-4 border-t border-slate-100">
+                <h2 className="text-base font-semibold mb-1">Core Engine Connection</h2>
+                <div className="text-xs text-slate-600 space-y-1">
+                  <div>Endpoint: <code className="bg-slate-100 px-1.5 py-0.5 rounded">{API_BASE}</code></div>
+                  <div>Status: <span className="font-semibold capitalize">{liveStatus}</span></div>
+                </div>
+              </div>
+            </div>
+          )}
         </main>
       </div>
 
@@ -873,13 +943,14 @@ export default function App() {
               placeholder="Optional repo folder (exports CLAUDE.md & .agents/)"
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
             />
-            {bootResult && <div className="text-xs text-emerald-700 bg-emerald-50 p-2 rounded">{bootResult}</div>}
+            {bootError && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 p-2.5 rounded-lg">{bootError}</div>}
+            {bootResult && <div className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 p-2.5 rounded-lg">{bootResult}</div>}
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setShowBootstrap(false)} className="px-4 py-2 text-sm text-slate-600">
                 Close
               </button>
-              <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium">
-                Bootstrap
+              <button type="submit" disabled={bootLoading} className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium disabled:opacity-50">
+                {bootLoading ? "Bootstrapping..." : "Bootstrap"}
               </button>
             </div>
           </form>
