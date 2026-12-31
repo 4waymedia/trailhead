@@ -4,6 +4,7 @@ import {
   TrailheadEngine,
   computeEffortMetrics,
   createCheckpoint,
+  exportAiFiles,
   generateReport,
   resolveConflict,
   type ReportType,
@@ -91,6 +92,65 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
       if (req.method === "GET" && path === "/api/projects") {
         const projects = engine.db.prepare("SELECT * FROM projects ORDER BY created_at DESC").all();
         sendJson(res, 200, { projects });
+        return;
+      }
+
+      if (req.method === "POST" && path === "/api/projects/bootstrap") {
+        const body = await readJsonBody(req);
+        const projectId = String(body.project_id ?? `proj_${randomUUID().slice(0, 8)}`).trim();
+        const name = String(body.name ?? projectId).trim();
+        const description = String(body.description ?? "");
+        const architecture = String(body.architecture ?? "");
+        const claimPolicy = (body.claim_policy as "advisory" | "strict" | "isolated") ?? "advisory";
+
+        engine.emitEvent({
+          type: "project.created",
+          project_id: projectId,
+          entity_id: projectId,
+          base_revision: null,
+          causal_parents: [],
+          command_id: randomUUID(),
+          payload: { name, description, architecture, claim_policy: claimPolicy, tags: [] },
+        });
+
+        if (typeof body.initial_rules === "string" && body.initial_rules.trim()) {
+          engine.emitEvent({
+            type: "rule.switched",
+            project_id: projectId,
+            entity_id: `rule_${randomUUID().slice(0, 8)}`,
+            base_revision: null,
+            causal_parents: [],
+            command_id: randomUUID(),
+            payload: {
+              rule_id: `rule_${randomUUID().slice(0, 8)}`,
+              version: 1,
+              content: body.initial_rules.trim(),
+              change_reason: "Initial project bootstrap",
+              supersedes_id: null,
+            },
+          });
+        }
+
+        let written_files: string[] = [];
+        if (typeof body.target_dir === "string" && body.target_dir.trim()) {
+          written_files = exportAiFiles(engine, projectId, body.target_dir.trim()).written_files;
+        }
+
+        broadcastEvent("project.created", projectId);
+        sendJson(res, 201, {
+          project_id: projectId,
+          name,
+          written_files,
+          mcp_config: {
+            mcpServers: {
+              trailhead: {
+                command: "node",
+                args: ["packages/mcp/dist/index.js"],
+                env: { TRAILHEAD_DEVICE_ID: engine.deviceId },
+              },
+            },
+          },
+        });
         return;
       }
 

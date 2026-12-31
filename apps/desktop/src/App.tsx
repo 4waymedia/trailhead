@@ -47,6 +47,11 @@ export default function App() {
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskType, setNewTaskType] = useState("feature");
   const [newTaskScope, setNewTaskScope] = useState("expansion");
+  const [showBootstrap, setShowBootstrap] = useState(false);
+  const [bootName, setBootName] = useState("");
+  const [bootDesc, setBootDesc] = useState("");
+  const [bootDir, setBootDir] = useState("");
+  const [bootResult, setBootResult] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<"demo" | "connected" | "offline">("demo");
 
   const fetchLive = async (targetProjectId = selectedProjectId) => {
@@ -171,6 +176,33 @@ export default function App() {
     return () => es.close();
   }, [demoMode, selectedProjectId]);
 
+  const handleBootstrapProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bootName.trim()) return;
+    const projectId = bootName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    const res = await fetch(`${API_BASE}/api/projects/bootstrap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project_id: projectId,
+        name: bootName.trim(),
+        description: bootDesc.trim(),
+        target_dir: bootDir.trim() || undefined,
+      }),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { project_id: string; written_files: string[] };
+      setDemoMode(false);
+      setSelectedProjectId(json.project_id);
+      setBootResult(
+        json.written_files.length > 0
+          ? `Bootstrapped ${json.project_id} & wrote ${json.written_files.length} AI files.`
+          : `Bootstrapped ${json.project_id}.`
+      );
+      await fetchLive(json.project_id);
+    }
+  };
+
   const handleResolveConflict = async (conflictId: string) => {
     if (demoMode) return;
     await fetch(`${API_BASE}/api/projects/${encodeURIComponent(data.project.id)}/conflicts/${encodeURIComponent(conflictId)}/resolve`, {
@@ -258,7 +290,7 @@ export default function App() {
             <span className="text-lg font-bold tracking-tight">Trailhead</span>
           </div>
 
-          <div className="px-3 py-2 mb-6 rounded-lg bg-slate-800/80 border border-slate-700/70 flex items-center justify-between gap-2 text-sm">
+          <div className="px-3 py-2 mb-2 rounded-lg bg-slate-800/80 border border-slate-700/70 flex items-center justify-between gap-2 text-sm">
             <select
               value={selectedProjectId}
               onChange={(e) => setSelectedProjectId(e.target.value)}
@@ -272,6 +304,16 @@ export default function App() {
             </select>
             <span className={`w-2 h-2 rounded-full shrink-0 ${liveStatus === "connected" ? "bg-emerald-400" : liveStatus === "demo" ? "bg-blue-400" : "bg-amber-400"}`} />
           </div>
+          <button
+            onClick={() => {
+              setBootResult(null);
+              setShowBootstrap(true);
+            }}
+            className="w-full mb-5 px-3 py-1.5 rounded-lg border border-slate-700/80 text-xs font-medium text-slate-300 hover:bg-slate-800 flex items-center justify-center gap-1.5"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Bootstrap Project
+          </button>
 
           {navGroup("Workspace", [
             { id: "overview", label: "Overview", icon: LayoutGrid },
@@ -620,6 +662,43 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {/* Bootstrap Project Modal */}
+      {showBootstrap && (
+        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50">
+          <form onSubmit={handleBootstrapProject} className="bg-white rounded-2xl border border-slate-200 p-6 w-full max-w-md space-y-4">
+            <h3 className="text-lg font-bold">Bootstrap New Project</h3>
+            <input
+              required
+              value={bootName}
+              onChange={(e) => setBootName(e.target.value)}
+              placeholder="Project name (e.g. GPS Rally)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            <input
+              value={bootDesc}
+              onChange={(e) => setBootDesc(e.target.value)}
+              placeholder="Short description"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            <input
+              value={bootDir}
+              onChange={(e) => setBootDir(e.target.value)}
+              placeholder="Optional repo folder (exports CLAUDE.md & .agents/)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            {bootResult && <div className="text-xs text-emerald-700 bg-emerald-50 p-2 rounded">{bootResult}</div>}
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowBootstrap(false)} className="px-4 py-2 text-sm text-slate-600">
+                Close
+              </button>
+              <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium">
+                Bootstrap
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* New Task Modal */}
       {showNewTask && (
