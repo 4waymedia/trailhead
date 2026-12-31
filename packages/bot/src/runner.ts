@@ -22,7 +22,7 @@ export type AgentExecutor = (input: {
 export interface BotRunSummary {
   task_id: string | null;
   session_id: string | null;
-  outcome: "verified" | "failed" | "no_unblocked_tasks";
+  outcome: "awaiting_review" | "failed" | "no_unblocked_tasks";
 }
 
 /**
@@ -155,6 +155,7 @@ export async function runNextTaskCycle(
       });
     }
 
+    // Bot never marks a task "completed" directly; it moves verified work to "review" (awaiting Core/owner approval).
     const verified = result.success && result.verification_passed !== false;
     engine.emitEvent({
       type: "task.updated",
@@ -165,7 +166,7 @@ export async function runNextTaskCycle(
       command_id: randomUUID(),
       payload: {
         task_id: task.id,
-        status: verified ? "completed" : "blocked",
+        status: verified ? "review" : "blocked",
         verification: verified ? "passed" : "failed",
       },
     });
@@ -183,7 +184,7 @@ export async function runNextTaskCycle(
     return {
       task_id: task.id,
       session_id: sessionId,
-      outcome: verified ? "verified" : "failed",
+      outcome: verified ? "awaiting_review" : "failed",
     };
   } catch (err) {
     engine.emitEvent({

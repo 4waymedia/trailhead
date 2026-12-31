@@ -39,6 +39,8 @@ const API_BASE = "http://127.0.0.1:4318";
 export default function App() {
   const [nav, setNav] = useState<NavSection>("overview");
   const [demoMode, setDemoMode] = useState(true);
+  const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([{ id: "gps_rally", name: "GPS Rally" }]);
+  const [selectedProjectId, setSelectedProjectId] = useState("gps_rally");
   const [data, setData] = useState<OverviewPayload>(DEMO_OVERVIEW);
   const [search, setSearch] = useState("");
   const [showNewTask, setShowNewTask] = useState(false);
@@ -47,9 +49,22 @@ export default function App() {
   const [newTaskScope, setNewTaskScope] = useState("expansion");
   const [liveStatus, setLiveStatus] = useState<"demo" | "connected" | "offline">("demo");
 
-  const fetchLive = async () => {
+  const fetchLive = async (targetProjectId = selectedProjectId) => {
     try {
-      const res = await fetch(`${API_BASE}/api/projects/gps_rally/overview`);
+      const listRes = await fetch(`${API_BASE}/api/projects`);
+      let resolvedId = targetProjectId;
+      if (listRes.ok) {
+        const listJson = (await listRes.json()) as { projects: Array<{ id: string; name: string }> };
+        if (listJson.projects.length > 0) {
+          setProjects(listJson.projects);
+          if (!listJson.projects.some((p) => p.id === resolvedId)) {
+            resolvedId = listJson.projects[0]!.id;
+            setSelectedProjectId(resolvedId);
+          }
+        }
+      }
+
+      const res = await fetch(`${API_BASE}/api/projects/${encodeURIComponent(resolvedId)}/overview`);
       if (!res.ok) throw new Error("Not found");
       const json = (await res.json()) as Record<string, unknown>;
       const stats = json.stats as Record<string, number>;
@@ -127,6 +142,13 @@ export default function App() {
           verification_status: String(c.verification_status),
           created_at: String(c.created_at),
         })),
+        open_conflicts: (json.open_conflicts as Array<Record<string, unknown>>).map((c) => ({
+          conflict_id: String(c.conflict_id),
+          entity_type: String(c.entity_type),
+          entity_id: String(c.entity_id),
+          reason: String(c.reason),
+          status: String(c.status),
+        })),
       });
       setLiveStatus("connected");
     } catch {
@@ -137,15 +159,27 @@ export default function App() {
   useEffect(() => {
     if (demoMode) {
       setData(DEMO_OVERVIEW);
+      setProjects([{ id: "gps_rally", name: "GPS Rally" }]);
+      setSelectedProjectId("gps_rally");
       setLiveStatus("demo");
       return;
     }
-    void fetchLive();
+    void fetchLive(selectedProjectId);
     const es = new EventSource(`${API_BASE}/api/events`);
-    es.onmessage = () => void fetchLive();
+    es.onmessage = () => void fetchLive(selectedProjectId);
     es.onerror = () => setLiveStatus("offline");
     return () => es.close();
-  }, [demoMode]);
+  }, [demoMode, selectedProjectId]);
+
+  const handleResolveConflict = async (conflictId: string) => {
+    if (demoMode) return;
+    await fetch(`${API_BASE}/api/projects/${encodeURIComponent(data.project.id)}/conflicts/${encodeURIComponent(conflictId)}/resolve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ resolution_note: "Resolved via Trailhead Desktop" }),
+    });
+    await fetchLive(selectedProjectId);
+  };
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -224,9 +258,19 @@ export default function App() {
             <span className="text-lg font-bold tracking-tight">Trailhead</span>
           </div>
 
-          <div className="px-3 py-2 mb-6 rounded-lg bg-slate-800/80 border border-slate-700/70 flex items-center justify-between text-sm">
-            <span className="font-medium truncate">{data.project.name}</span>
-            <span className={`w-2 h-2 rounded-full ${liveStatus === "connected" ? "bg-emerald-400" : liveStatus === "demo" ? "bg-blue-400" : "bg-amber-400"}`} />
+          <div className="px-3 py-2 mb-6 rounded-lg bg-slate-800/80 border border-slate-700/70 flex items-center justify-between gap-2 text-sm">
+            <select
+              value={selectedProjectId}
+              onChange={(e) => setSelectedProjectId(e.target.value)}
+              className="bg-transparent font-medium truncate focus:outline-none w-full text-slate-100"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id} className="bg-slate-900 text-slate-100">
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <span className={`w-2 h-2 rounded-full shrink-0 ${liveStatus === "connected" ? "bg-emerald-400" : liveStatus === "demo" ? "bg-blue-400" : "bg-amber-400"}`} />
           </div>
 
           {navGroup("Workspace", [
@@ -515,7 +559,26 @@ export default function App() {
           )}
 
           {(nav === "rules" || nav === "timeline") && (
-            <div className="space-y-3">
+            <div className="space-y-4">
+              {data.open_conflicts.length > 0 && (
+                <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 space-y-2">
+                  <div className="text-sm font-semibold text-rose-800">Open Conflicts ({data.open_conflicts.length})</div>
+                  {data.open_conflicts.map((c) => (
+                    <div key={c.conflict_id} className="flex items-center justify-between bg-white rounded-lg p-3 border border-rose-100">
+                      <div>
+                        <div className="text-sm font-medium text-slate-900">{c.reason}</div>
+                        <div className="text-xs text-slate-500">{c.entity_type} · {c.entity_id}</div>
+                      </div>
+                      <button
+                        onClick={() => void handleResolveConflict(c.conflict_id)}
+                        className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-medium hover:bg-rose-700"
+                      >
+                        Resolve
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
               {data.rules.map((r) => (
                 <div key={r.version} className="bg-white rounded-xl border border-slate-200 p-4">
                   <div className="flex items-center justify-between mb-1">

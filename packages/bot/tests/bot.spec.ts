@@ -86,7 +86,20 @@ describe("Trailhead Bot — Autonomous Task Runner", () => {
       }),
     });
     expect(run1.task_id).toBe("t1");
-    expect(run1.outcome).toBe("verified");
+    expect(run1.outcome).toBe("awaiting_review");
+
+    // t2 remains blocked until Core Engine / owner approves t1 -> completed
+    expect(pickNextUnblockedTask(engine, "p1")).toBeNull();
+
+    engine.emitEvent({
+      type: "task.updated",
+      project_id: "p1",
+      entity_id: "t1",
+      base_revision: null,
+      causal_parents: [],
+      command_id: "c_approve",
+      payload: { task_id: "t1", status: "completed", verification: "passed" },
+    });
 
     // Now t2 is unblocked
     expect(pickNextUnblockedTask(engine, "p1")?.id).toBe("t2");

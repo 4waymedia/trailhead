@@ -18,6 +18,7 @@ export interface OverviewPayload {
   memories: Array<{ id: string; kind: string; authority: string; content: string }>;
   rules: Array<{ version: number; content: string; change_reason: string; created_at: string }>;
   checkpoints: Array<{ checkpoint_id: string; name: string; rule_version: number; verification_status: string; created_at: string }>;
+  open_conflicts: Array<{ conflict_id: string; entity_type: string; entity_id: string; reason: string; status: string }>;
 }
 
 export const DEMO_OVERVIEW: OverviewPayload = {
@@ -71,4 +72,5 @@ export const DEMO_OVERVIEW: OverviewPayload = {
   checkpoints: [
     { checkpoint_id: "cp_045", name: "Stable road mesh", rule_version: 12, verification_status: "passed", created_at: "2026-12-31T08:15:00Z" },
   ],
+  open_conflicts: [],
 };

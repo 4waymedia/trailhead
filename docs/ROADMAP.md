@@ -1,7 +1,7 @@
 # Trailhead — Roadmap & Live Status
 
 > **Last updated:** 2026-12-31
-> **Current Milestone:** Phases 7 & 8 Complete (in PR `phase-7-8/sync-and-publishing`) → Next: **Phase 9 (Optional Intelligence & Embeddings)**
+> **Current Milestone:** Phases 0–6 Merged · Phases 7, 8 & 8.5 (`awaiting_merge` in `phase-7-8/sync-and-publishing`) → Remaining: **Dropbox/Drive Sync Adapter**, **Direct CDN Upload**, **Phase 9**
 > **Suite:** **Trailhead** (`apps/desktop`) · **Trailhead MCP** (`packages/mcp`) · **Trailhead Bot** (`packages/bot`)
 
 ---
@@ -17,9 +17,10 @@
 | **4** | Coordination, Git & Verification | Trailhead MCP + Bot | **Done** (`phase-3-4/memory-git-coordination`) | `phase3_4.spec.ts` + `bot.spec.ts` |
 | **5** | Reporting, Exports & Checkpoints | Trailhead MCP + Core | **Done** (`phase-5/reporting-exports-checkpoints`) | `phase5.spec.ts` (3/3) |
 | **6** | Trailhead Desktop Control Center | Trailhead (`apps/desktop`) | **Done** (`phase-6/desktop-control-center`) | `server.spec.ts` + `vite build` |
-| **7** | Multi-Device Cloud Sync | Core + Desktop | **Done** (`phase-7-8/sync-and-publishing`) | `phase7_8.spec.ts` |
-| **8** | Sanitized Publishing & CDN | Core + CLI | **Done** (`phase-7-8/sync-and-publishing`) | `phase7_8.spec.ts` |
-| **9** | Optional Intelligence & Embeddings | Core / Sidecar | **Next** | — |
+| **7** | Multi-Device Cloud Sync | Core + Desktop | **Partial (`awaiting_merge`)** | `phase7_8.spec.ts` (JSONL + Conflict UI; Dropbox/Drive adapter planned) |
+| **8** | Sanitized Publishing & CDN | Core + CLI | **Partial (`awaiting_merge`)** | `phase7_8.spec.ts` (Bundle + redaction; Direct CDN upload planned) |
+| **8.5** | Feature Lifecycle & Delivery Tracking | Core (`@trailhead/core`) | **Awaiting Merge** | `phase8_5.spec.ts` (`docs/features.json` + Core-only completion gate) |
+| **9** | Optional Intelligence & Embeddings | Core / Sidecar | Planned | — |
 
 ---
 
