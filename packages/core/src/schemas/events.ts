@@ -166,6 +166,60 @@ export const SessionEndedEventSchema = EventEnvelopeBaseSchema.extend({
   }),
 });
 
+export const SessionHeartbeatEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("session.heartbeat"),
+  payload: z.object({
+    session_id: z.string().min(1),
+    working_files: z.array(z.string()).optional(),
+    task_ids: z.array(z.string()).optional(),
+  }),
+});
+
+export const SessionHandedOffEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("session.handed_off"),
+  payload: z.object({
+    from_session_id: z.string().min(1),
+    to_agent_id: z.string().optional(),
+    lane_id: z.string().nullable().default(null),
+    summary: z.string().min(1),
+    next_steps: z.array(z.string()).default([]),
+  }),
+});
+
+export const RepositoryRegisteredEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("repository.registered"),
+  payload: z.object({
+    repo_id: z.string().min(1),
+    name: z.string().min(1),
+    local_path: z.string().min(1),
+    default_branch: z.string().default("main"),
+  }),
+});
+
+export const CommitLinkedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("commit.linked"),
+  payload: z.object({
+    commit_hash: z.string().min(1),
+    task_id: z.string().min(1),
+    session_id: z.string().nullable().default(null),
+    files_changed: z.array(z.string()).default([]),
+    message: z.string().default(""),
+  }),
+});
+
+export const TestRunRecordedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("test_run.recorded"),
+  payload: z.object({
+    test_run_id: z.string().min(1),
+    task_id: z.string().min(1),
+    command: z.string().min(1),
+    passed: z.boolean(),
+    git_revision: z.string().nullable().default(null),
+    output_summary: z.string().default(""),
+    duration_ms: z.number().int().nonnegative().default(0),
+  }),
+});
+
 export const ClaimAcquiredEventSchema = EventEnvelopeBaseSchema.extend({
   type: z.literal("claim.acquired"),
   payload: WorkClaimSchema.omit({ project_id: true, status: true }),
@@ -253,6 +307,11 @@ export const TrailheadEventSchema = z.discriminatedUnion("type", [
   ArtifactAttachedEventSchema,
   SessionStartedEventSchema,
   SessionEndedEventSchema,
+  SessionHeartbeatEventSchema,
+  SessionHandedOffEventSchema,
+  RepositoryRegisteredEventSchema,
+  CommitLinkedEventSchema,
+  TestRunRecordedEventSchema,
   ClaimAcquiredEventSchema,
   ClaimReleasedEventSchema,
   AttemptRecordedEventSchema,

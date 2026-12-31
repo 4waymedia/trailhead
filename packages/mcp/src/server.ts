@@ -8,12 +8,15 @@ import {
   MemoryAuthoritySchema,
   MemoryKindSchema,
   PrioritySchema,
+  RunningContextSchema,
   ScopeOriginSchema,
   TaskStatusSchema,
   TaskTypeSchema,
   TrailheadEngine,
   VerificationStatusSchema,
+  compactRunningContext,
   compileWorkContext,
+  detectUntrackedWork,
 } from "@trailhead/core";
 import { z } from "zod";
 
@@ -392,6 +395,314 @@ export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
         },
       });
       return jsonResult(res);
+    }
+  );
+
+  // --- Phase 3: Rules, Memory Superseding, Compaction & Session Lifecycle ---
+
+  server.tool(
+    "switch_rule",
+    "Switch the active project ruleset on the immutable rule timeline.",
+    {
+      project_id: z.string().min(1),
+      rule_id: z.string().min(1),
+      content: z.string().min(1),
+      change_reason: z.string().min(1),
+    },
+    async (args) => {
+      const current = engine.getCurrentRule(args.project_id);
+      const res = engine.emitEvent({
+        type: "rule.switched",
+        project_id: args.project_id,
+        entity_id: args.rule_id,
+        base_revision: null,
+        causal_parents: current ? [current.id] : [],
+        command_id: randomUUID(),
+        payload: {
+          rule_id: args.rule_id,
+          version: (current?.version ?? 0) + 1,
+          content: args.content,
+          change_reason: args.change_reason,
+          supersedes_id: current?.id ?? null,
+        },
+      });
+      return jsonResult(res);
+    }
+  );
+
+  server.tool(
+    "supersede_memory",
+    "Mark an outdated memory as superseded by a newer memory ID.",
+    {
+      project_id: z.string().min(1),
+      memory_id: z.string().min(1),
+      superseded_by: z.string().min(1),
+    },
+    async (args) => {
+      const res = engine.emitEvent({
+        type: "memory.superseded",
+        project_id: args.project_id,
+        entity_id: args.memory_id,
+        base_revision: null,
+        causal_parents: [],
+        command_id: randomUUID(),
+        payload: {
+          memory_id: args.memory_id,
+          superseded_by: args.superseded_by,
+        },
+      });
+      return jsonResult(res);
+    }
+  );
+
+  server.tool(
+    "record_direction_shift",
+    "Record an architectural or strategic direction shift (updates memories and Stats).",
+    {
+      project_id: z.string().min(1),
+      memory_id: z.string().min(1),
+      summary: z.string().min(1),
+      reason: z.string().min(1),
+      authority: MemoryAuthoritySchema.default("user_mandate"),
+    },
+    async (args) => {
+      const res = engine.emitEvent({
+        type: "direction_shift.recorded",
+        project_id: args.project_id,
+        entity_id: args.memory_id,
+        base_revision: null,
+        causal_parents: [],
+        command_id: randomUUID(),
+        payload: {
+          memory_id: args.memory_id,
+          summary: args.summary,
+          reason: args.reason,
+          authority: args.authority,
+        },
+      });
+      return jsonResult(res);
+    }
+  );
+
+  server.tool(
+    "compact_chat_context",
+    "Compact a structured running_context (extract durable decisions/constraints as observations, drop transient noise).",
+    {
+      project_id: z.string().min(1),
+      external_chat_id: z.string().min(1),
+      chat_uuid: z.string().uuid().optional(),
+      lane_id: z.string().nullable().optional(),
+      session_id: z.string().nullable().optional(),
+      running_context: RunningContextSchema,
+      reason: z.string().default("threshold_compaction"),
+    },
+    async (args) => {
+      return jsonResult(compactRunningContext(engine, args));
+    }
+  );
+
+  server.tool(
+    "heartbeat_session",
+    "Update an active agent session heartbeat, working files, and task IDs.",
+    {
+      project_id: z.string().min(1),
+      session_id: z.string().min(1),
+      working_files: z.array(z.string()).optional(),
+      task_ids: z.array(z.string()).optional(),
+    },
+    async (args) => {
+      const res = engine.emitEvent({
+        type: "session.heartbeat",
+        project_id: args.project_id,
+        entity_id: args.session_id,
+        base_revision: null,
+        causal_parents: [],
+        command_id: randomUUID(),
+        payload: {
+          session_id: args.session_id,
+          working_files: args.working_files,
+          task_ids: args.task_ids,
+        },
+      });
+      return jsonResult(res);
+    }
+  );
+
+  server.tool(
+    "end_session",
+    "End or mark an agent session as paused/crashed.",
+    {
+      project_id: z.string().min(1),
+      session_id: z.string().min(1),
+      status: z.enum(["paused", "ended", "crashed"]).default("ended"),
+    },
+    async (args) => {
+      const res = engine.emitEvent({
+        type: "session.ended",
+        project_id: args.project_id,
+        entity_id: args.session_id,
+        base_revision: null,
+        causal_parents: [],
+        command_id: randomUUID(),
+        payload: { session_id: args.session_id, status: args.status },
+      });
+      return jsonResult(res);
+    }
+  );
+
+  server.tool(
+    "handoff_session",
+    "Hand off an active session to another agent with a summary and next steps.",
+    {
+      project_id: z.string().min(1),
+      from_session_id: z.string().min(1),
+      to_agent_id: z.string().optional(),
+      lane_id: z.string().nullable().default(null),
+      summary: z.string().min(1),
+      next_steps: z.array(z.string()).default([]),
+    },
+    async (args) => {
+      const res = engine.emitEvent({
+        type: "session.handed_off",
+        project_id: args.project_id,
+        entity_id: args.from_session_id,
+        base_revision: null,
+        causal_parents: [],
+        command_id: randomUUID(),
+        payload: {
+          from_session_id: args.from_session_id,
+          to_agent_id: args.to_agent_id,
+          lane_id: args.lane_id,
+          summary: args.summary,
+          next_steps: args.next_steps,
+        },
+      });
+      return jsonResult(res);
+    }
+  );
+
+  // --- Phase 4: Claims, Dependencies, Git & Verification ---
+
+  server.tool(
+    "release_claim",
+    "Release an active file/module WorkClaim.",
+    {
+      project_id: z.string().min(1),
+      claim_id: z.string().min(1),
+      status: z.enum(["released", "expired"]).default("released"),
+    },
+    async (args) => {
+      const res = engine.emitEvent({
+        type: "claim.released",
+        project_id: args.project_id,
+        entity_id: args.claim_id,
+        base_revision: null,
+        causal_parents: [],
+        command_id: randomUUID(),
+        payload: { claim_id: args.claim_id, status: args.status },
+      });
+      return jsonResult(res);
+    }
+  );
+
+  server.tool(
+    "link_task_dependency",
+    "Add a directed dependency (task_id depends on depends_on_task_id); rejects cycles.",
+    {
+      project_id: z.string().min(1),
+      task_id: z.string().min(1),
+      depends_on_task_id: z.string().min(1),
+    },
+    async (args) => {
+      const res = engine.emitEvent({
+        type: "task.dependency_added",
+        project_id: args.project_id,
+        entity_id: args.task_id,
+        base_revision: null,
+        causal_parents: [],
+        command_id: randomUUID(),
+        payload: {
+          task_id: args.task_id,
+          depends_on_task_id: args.depends_on_task_id,
+        },
+      });
+      return jsonResult(res);
+    }
+  );
+
+  server.tool(
+    "register_repository",
+    "Register a local Git repository for a project.",
+    {
+      project_id: z.string().min(1),
+      repo_id: z.string().min(1),
+      name: z.string().min(1),
+      local_path: z.string().min(1),
+      default_branch: z.string().default("main"),
+    },
+    async (args) => {
+      const res = engine.emitEvent({
+        type: "repository.registered",
+        project_id: args.project_id,
+        entity_id: args.repo_id,
+        base_revision: null,
+        causal_parents: [],
+        command_id: randomUUID(),
+        payload: {
+          repo_id: args.repo_id,
+          name: args.name,
+          local_path: args.local_path,
+          default_branch: args.default_branch,
+        },
+      });
+      return jsonResult(res);
+    }
+  );
+
+  server.tool(
+    "record_test_run",
+    "Record a test/verification run against a task and Git revision.",
+    {
+      project_id: z.string().min(1),
+      test_run_id: z.string().min(1),
+      task_id: z.string().min(1),
+      command: z.string().min(1),
+      passed: z.boolean(),
+      git_revision: z.string().nullable().default(null),
+      output_summary: z.string().default(""),
+      duration_ms: z.number().int().nonnegative().default(0),
+    },
+    async (args) => {
+      const res = engine.emitEvent({
+        type: "test_run.recorded",
+        project_id: args.project_id,
+        entity_id: args.test_run_id,
+        base_revision: null,
+        causal_parents: [],
+        command_id: randomUUID(),
+        payload: {
+          test_run_id: args.test_run_id,
+          task_id: args.task_id,
+          command: args.command,
+          passed: args.passed,
+          git_revision: args.git_revision,
+          output_summary: args.output_summary,
+          duration_ms: args.duration_ms,
+        },
+      });
+      return jsonResult(res);
+    }
+  );
+
+  server.tool(
+    "detect_untracked_work",
+    "Detect dirty Git files without an active WorkClaim and verified tasks modified after their passing TestRun.",
+    {
+      project_id: z.string().min(1),
+      repo_path: z.string().min(1),
+    },
+    async ({ project_id, repo_path }) => {
+      return jsonResult(detectUntrackedWork(engine, project_id, repo_path));
     }
   );
 

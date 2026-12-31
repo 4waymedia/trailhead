@@ -1,7 +1,7 @@
 # Trailhead — Roadmap & Live Status
 
 > **Last updated:** 2026-12-31
-> **Current Milestone:** Phase 2 Complete (`main` @ `abe2a99`) → Next: **Phase 3 (Engineering Memory & Compaction)**
+> **Current Milestone:** Phase 3 & 4 Complete (in PR `phase-3-4/memory-git-coordination`) → Next: **Phase 5 (Reporting, Exports & Checkpoints)**
 > **Suite:** **Trailhead** (`apps/desktop`) · **Trailhead MCP** (`packages/mcp`) · **Trailhead Bot** (`packages/bot`)
 
 ---
@@ -13,9 +13,9 @@
 | **0** | Specification & Contracts | Core (`@trailhead/core`) | **Done** (`edb1b12`) | `phase0.spec.ts` (4/4) |
 | **1** | Foundation (SQLite + Event Journal) | Core (`@trailhead/core`) | **Done** (`d09482f`) | `phase1.spec.ts` (4/4) |
 | **2** | Working MCP, CLI & Context Compiler | Trailhead MCP + CLI | **Done** (`abe2a99`) | `phase2.spec.ts` (1/1) |
-| **3** | Engineering Memory & Compaction | Trailhead MCP | **Next** | — |
-| **4** | Coordination, Git & Verification | Trailhead MCP + Bot | Planned | — |
-| **5** | Reporting, Exports & Checkpoints | Trailhead MCP + Core | Planned | — |
+| **3** | Engineering Memory & Compaction | Trailhead MCP | **Done** (`phase-3-4/memory-git-coordination`) | `phase3_4.spec.ts` |
+| **4** | Coordination, Git & Verification | Trailhead MCP + Bot | **Done** (`phase-3-4/memory-git-coordination`) | `phase3_4.spec.ts` + `bot.spec.ts` |
+| **5** | Reporting, Exports & Checkpoints | Trailhead MCP + Core | **Next** | — |
 | **6** | Trailhead Desktop Control Center | Trailhead (`apps/desktop`) | Planned | — |
 | **7** | Multi-Device Cloud Sync | Core + Desktop | Planned | — |
 | **8** | Sanitized Publishing & CDN | Core + CLI | Planned | — |

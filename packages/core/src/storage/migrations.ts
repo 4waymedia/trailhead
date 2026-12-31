@@ -246,6 +246,54 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    name: "phase4_git_and_verification",
+    sql: `
+      CREATE TABLE IF NOT EXISTS repositories (
+        repo_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        local_path TEXT NOT NULL,
+        default_branch TEXT NOT NULL DEFAULT 'main',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS commit_links (
+        commit_hash TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        session_id TEXT,
+        files_changed_json TEXT NOT NULL DEFAULT '[]',
+        message TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (commit_hash, task_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS test_runs (
+        test_run_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        command TEXT NOT NULL,
+        passed INTEGER NOT NULL,
+        git_revision TEXT,
+        output_summary TEXT NOT NULL DEFAULT '',
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS session_handoffs (
+        handoff_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        from_session_id TEXT NOT NULL,
+        to_agent_id TEXT,
+        lane_id TEXT,
+        summary TEXT NOT NULL,
+        next_steps_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export function runTransaction<T>(db: DatabaseSync, fn: () => T): T {
