@@ -38,6 +38,7 @@ const API_BASE = "http://127.0.0.1:4318";
 
 export default function App() {
   const [nav, setNav] = useState<NavSection>("overview");
+  const [showStartScreen, setShowStartScreen] = useState(true);
   const [demoMode, setDemoMode] = useState(true);
   const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([{ id: "gps_rally", name: "GPS Rally" }]);
   const [selectedProjectId, setSelectedProjectId] = useState("gps_rally");
@@ -278,17 +279,86 @@ export default function App() {
     </div>
   );
 
+  if (showStartScreen) {
+    return (
+      <div className="min-h-screen bg-[#0F1B2D] text-slate-100 flex items-center justify-center p-6">
+        <div className="max-w-2xl w-full bg-slate-900/80 border border-slate-800 rounded-3xl p-8 md:p-10 shadow-2xl space-y-8">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-blue-600 flex items-center justify-center">
+              <Mountain className="w-6 h-6 text-white" />
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight">Trailhead</h1>
+              <p className="text-sm text-slate-400">Portable AI Development Operating System</p>
+            </div>
+          </div>
+
+          <p className="text-slate-300 text-sm leading-relaxed">
+            Coordinate Claude, Codex, and local models with shared engineering memory, work claims, and verified progress.
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <button
+              onClick={() => {
+                setDemoMode(true);
+                setShowStartScreen(false);
+              }}
+              className="text-left p-5 rounded-2xl border border-slate-700 bg-slate-800/60 hover:bg-slate-800 hover:border-blue-500/60 transition group"
+            >
+              <div className="text-base font-semibold text-white mb-1 group-hover:text-blue-400">
+                Demo
+              </div>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Explore the GPS Rally sample workspace with lanes, active agents, rules, and checkpoints.
+              </p>
+            </button>
+
+            <button
+              onClick={async () => {
+                setDemoMode(false);
+                setShowStartScreen(false);
+                try {
+                  const res = await fetch(`${API_BASE}/api/projects`);
+                  const json = res.ok ? ((await res.json()) as { projects: Array<{ id: string }> }) : { projects: [] };
+                  if (json.projects.length === 0) {
+                    setBootResult(null);
+                    setShowBootstrap(true);
+                  }
+                } catch {
+                  setBootResult(null);
+                  setShowBootstrap(true);
+                }
+              }}
+              className="text-left p-5 rounded-2xl border border-blue-500/50 bg-blue-600/20 hover:bg-blue-600/30 hover:border-blue-400 transition group"
+            >
+              <div className="text-base font-semibold text-white mb-1">
+                Begin
+              </div>
+              <p className="text-xs text-blue-200/80 leading-relaxed">
+                Connect to your live Core Engine, open an existing project, or bootstrap a new repository.
+              </p>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-screen bg-slate-50 text-slate-900 overflow-hidden">
       {/* Dark Navy Sidebar */}
       <aside className="w-60 bg-[#0F1B2D] text-slate-100 flex flex-col justify-between p-4 shrink-0">
         <div>
-          <div className="flex items-center gap-2.5 px-2 mb-5">
+          <button
+            onClick={() => setShowStartScreen(true)}
+            className="flex items-center gap-2.5 px-2 mb-5 w-full text-left hover:opacity-90 transition"
+            title="Return to Start Screen"
+          >
             <div className="w-7 h-7 rounded-md bg-blue-600 flex items-center justify-center">
               <Mountain className="w-4 h-4 text-white" />
             </div>
             <span className="text-lg font-bold tracking-tight">Trailhead</span>
-          </div>
+          </button>
 
           <div className="px-3 py-2 mb-2 rounded-lg bg-slate-800/80 border border-slate-700/70 flex items-center justify-between gap-2 text-sm">
             <select
