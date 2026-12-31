@@ -131,6 +131,11 @@ Permissions are enforced by the **Core Engine** from the authenticated caller's 
 
 Includes: authenticated local API, project filesystem boundaries, secret detection/redaction, private-memory exclusion from public bundles, read-only MCP mode, audit logging, prompt-injection guards on imported content, and encrypted backups.
 
+### Agent Permission Ledger & Instant Revocation (`PermissionGrant`)
+Every permission granted to an AI system from a chat or session is recorded as an auditable `PermissionGrant` (`grant_id`, `project_id`, `agent_id`, `session_id`, `external_chat_id`, `capability`, `scope`, `granted_at`, `expires_at`, `status`: `active | revoked | expired`, `revoked_at`) via `permission.granted` / `permission.revoked` / `permissions.revoked_all` events:
+- **Per-Chat & Per-Agent Visibility:** Users can inspect every permission granted from any `external_chat_id` or to any AI system (`Claude`, `Codex`, `Qwen`, etc.) in **Trailhead Desktop**.
+- **Instant Revocation:** Users can revoke an individual grant or **Revoke All Permissions** (for a chat, an agent, or the entire project) with one click—immediately blocking further Core, MCP, and Trailhead Bot actions from that grant.
+
 ---
 
 ## 7. Reporting & Checkpoints
