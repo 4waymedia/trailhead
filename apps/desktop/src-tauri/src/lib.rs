@@ -45,6 +45,43 @@ fn get_installed_mcp_path(app: tauri::AppHandle) -> Option<String> {
     None
 }
 
+#[tauri::command]
+fn get_database_location(app: tauri::AppHandle) -> String {
+    resolve_db_path(&app).to_string_lossy().to_string()
+}
+
+#[tauri::command]
+fn set_database_location(
+    app: tauri::AppHandle,
+    state: tauri::State<ServerProcess>,
+    db_dir: String,
+) -> Result<String, String> {
+    let dir = PathBuf::from(db_dir.trim());
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create directory: {e}"))?;
+    let db_path = dir.join("trailhead.db");
+
+    let cfg_path = config_file_path(&app);
+    if let Some(parent) = cfg_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let cfg_json = serde_json::json!({ "db_path": db_path.to_string_lossy().to_string() });
+    std::fs::write(&cfg_path, serde_json::to_string_pretty(&cfg_json).unwrap())
+        .map_err(|e| format!("Failed to save config: {e}"))?;
+
+    // Restart managed server with new TRAILHEAD_DB
+    if let Ok(mut guard) = state.0.lock() {
+        if let Some(mut old) = guard.take() {
+            let _ = old.kill();
+            let _ = old.wait();
+        }
+        if let Some(new_child) = spawn_server_with_db(&app, &db_path) {
+            *guard = Some(new_child);
+        }
+    };
+
+    Ok(db_path.to_string_lossy().to_string())
+}
+
 fn is_trailhead_server_healthy(addr: &str) -> bool {
     let Ok(sock) = addr.parse::<SocketAddr>() else {
         return false;
@@ -62,7 +99,7 @@ fn is_trailhead_server_healthy(addr: &str) -> bool {
     buf.contains("\"app\":\"trailhead\"")
 }
 
-fn resolve_server_entry(app: &tauri::App) -> Option<PathBuf> {
+fn resolve_server_entry(app: &tauri::AppHandle) -> Option<PathBuf> {
     if let Ok(explicit) = std::env::var("TRAILHEAD_SERVER_JS") {
         let p = PathBuf::from(explicit);
         if p.exists() {
@@ -70,7 +107,6 @@ fn resolve_server_entry(app: &tauri::App) -> Option<PathBuf> {
         }
     }
 
-    // Packaged Tauri resource (resources/server.mjs)
     if let Ok(res_dir) = app.path().resource_dir() {
         let bundled = res_dir.join("resources").join("server.mjs");
         if bundled.exists() {
@@ -82,15 +118,12 @@ fn resolve_server_entry(app: &tauri::App) -> Option<PathBuf> {
         }
     }
 
-    // Dev workspace relative to apps/desktop/src-tauri
-    let dev_bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("resources/server.mjs");
+    let dev_bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/server.mjs");
     if dev_bundled.exists() {
         return Some(dev_bundled);
     }
 
-    let dev_dist = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../packages/server/dist/index.js");
+    let dev_dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../packages/server/dist/index.js");
     if dev_dist.exists() {
         return Some(dev_dist);
     }
@@ -98,9 +131,24 @@ fn resolve_server_entry(app: &tauri::App) -> Option<PathBuf> {
     None
 }
 
-fn resolve_db_path(app: &tauri::App) -> PathBuf {
+fn config_file_path(app: &tauri::AppHandle) -> PathBuf {
+    if let Ok(data_dir) = app.path().app_data_dir() {
+        return data_dir.join("trailhead-config.json");
+    }
+    PathBuf::from("trailhead-config.json")
+}
+
+fn resolve_db_path(app: &tauri::AppHandle) -> PathBuf {
     if let Ok(explicit) = std::env::var("TRAILHEAD_DB") {
         return PathBuf::from(explicit);
+    }
+    let cfg_path = config_file_path(app);
+    if let Ok(raw) = std::fs::read_to_string(&cfg_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(p) = val.get("db_path").and_then(|v| v.as_str()) {
+                return PathBuf::from(p);
+            }
+        }
     }
     if let Ok(data_dir) = app.path().app_data_dir() {
         let _ = std::fs::create_dir_all(&data_dir);
@@ -109,12 +157,11 @@ fn resolve_db_path(app: &tauri::App) -> PathBuf {
     PathBuf::from("trailhead.db")
 }
 
-fn maybe_spawn_server(app: &tauri::App) -> Option<Child> {
-    if is_trailhead_server_healthy("127.0.0.1:47418") {
-        return None;
+fn spawn_server_with_db(app: &tauri::AppHandle, db_path: &PathBuf) -> Option<Child> {
+    if let Some(parent) = db_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
     }
     let entry = resolve_server_entry(app)?;
-    let db_path = resolve_db_path(app);
     Command::new("node")
         .arg(entry)
         .env("TRAILHEAD_DB", db_path)
@@ -122,12 +169,21 @@ fn maybe_spawn_server(app: &tauri::App) -> Option<Child> {
         .ok()
 }
 
+fn maybe_spawn_server(app: &tauri::AppHandle) -> Option<Child> {
+    if is_trailhead_server_healthy("127.0.0.1:47418") {
+        return None;
+    }
+    let db_path = resolve_db_path(app);
+    spawn_server_with_db(app, &db_path)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(ServerProcess(Mutex::new(None)))
         .setup(|app| {
-            if let Some(child) = maybe_spawn_server(app) {
+            let handle = app.handle();
+            if let Some(child) = maybe_spawn_server(handle) {
                 let state = app.state::<ServerProcess>();
                 if let Ok(mut guard) = state.0.lock() {
                     *guard = Some(child);
@@ -135,7 +191,13 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_app_info, get_server_status, get_installed_mcp_path])
+        .invoke_handler(tauri::generate_handler![
+            get_app_info,
+            get_server_status,
+            get_installed_mcp_path,
+            get_database_location,
+            set_database_location
+        ])
         .build(tauri::generate_context!())
         .expect("error while building Trailhead desktop application");
 
