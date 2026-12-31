@@ -80,7 +80,20 @@ Trailhead does **not** rely on blind polling. The **Pipeline Watcher** subscribe
 
 ---
 
-## 4. MCP & Desktop Integration
+## 4. Context-Aware `Insert Subtask` & `Preview Changes`
 
-- **MCP Tools:** `create_pipeline`, `add_pipeline_step`, `reorder_pipeline_steps`, `assign_step_agent`, `advance_pipeline`, `pause_pipeline`.
-- **Desktop UI:** Draggable pipeline board with live `current_step_id` indicator, per-step agent badges (`Claude`, `Codex`, `Qwen`, `Shell`, `Gate`), one-click **Pause / Resume / Reassign**, and streaming logs.
+When inserting a subtask into a stage (or between stages) from the **Build timeline**, Trailhead resolves context using the **Foundational Rule** (store once, stable ID, reference, progressive resolution):
+
+1. **Anchor References:** The UI sends `{ project_id, pipeline_id, target_stage_id, insert_after_step_id, assigned_agent, instructions }` to Core/MCP.
+2. **Context Resolution (`preview_pipeline_insertion`):**
+   - **Project & Original Prompt:** Pulls the `Project` identity, `BuildPlan` / original prompt, and active `RuleTimeline` version.
+   - **Phase / Stage Context:** Pulls completed/active sibling steps in `target_stage_id` and upstream dependencies.
+   - **Code & Lane Context:** Resolves the relevant `Lane`, indexed files/modules, active `WorkClaim`s, and prior failed `Attempt`s for that part of the codebase.
+3. **Preview Before Queueing:** **Preview changes** displays the resolved context summary, target files/claims, any rule or `WorkClaim` conflicts, and token estimate *before* committing the subtask to the queue.
+
+---
+
+## 5. MCP & Desktop Integration
+
+- **MCP Tools:** `create_pipeline`, `add_pipeline_step`, `preview_pipeline_insertion`, `reorder_pipeline_steps`, `assign_step_agent`, `advance_pipeline`, `pause_pipeline`.
+- **Desktop UI:** Draggable **Build timeline** with stage progress, live `current_step_id` indicator, per-step agent badges (`Claude`, `Codex`, `Qwen`, `Shell`, `Gate`), inline `+ Add subtask` / `+` insertion points, **Insert subtask** + **Preview changes** panel, **Original prompt** card, and **Simulation** / live execution controls.
