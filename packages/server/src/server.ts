@@ -1,0 +1,193 @@
+import { randomUUID } from "node:crypto";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import {
+  TrailheadEngine,
+  computeEffortMetrics,
+  createCheckpoint,
+  generateReport,
+  type ReportType,
+} from "@trailhead/core";
+
+export interface TrailheadHttpServerOptions {
+  engine: TrailheadEngine;
+  authToken?: string;
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET,POST,PATCH,OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type,Authorization",
+  });
+  res.end(JSON.stringify(body));
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+}
+
+export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): {
+  server: Server;
+  broadcastEvent: (type: string, projectId: string) => void;
+} {
+  const { engine, authToken } = options;
+  const sseClients = new Set<ServerResponse>();
+
+  const broadcastEvent = (type: string, projectId: string) => {
+    const payload = `data: ${JSON.stringify({ type, project_id: projectId, ts: new Date().toISOString() })}\n\n`;
+    for (const client of sseClients) {
+      client.write(payload);
+    }
+  };
+
+  const server = createServer(async (req, res) => {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET,POST,PATCH,OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type,Authorization",
+      });
+      res.end();
+      return;
+    }
+
+    if (authToken) {
+      const header = req.headers.authorization;
+      if (header !== `Bearer ${authToken}`) {
+        sendJson(res, 401, { error: "Unauthorized" });
+        return;
+      }
+    }
+
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const path = url.pathname;
+
+    try {
+      if (req.method === "GET" && path === "/api/health") {
+        sendJson(res, 200, { status: "ok", device_id: engine.deviceId });
+        return;
+      }
+
+      if (req.method === "GET" && path === "/api/events") {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+          "Access-Control-Allow-Origin": "*",
+        });
+        res.write(`data: ${JSON.stringify({ type: "connected" })}\n\n`);
+        sseClients.add(res);
+        req.on("close", () => sseClients.delete(res));
+        return;
+      }
+
+      if (req.method === "GET" && path === "/api/projects") {
+        const projects = engine.db.prepare("SELECT * FROM projects ORDER BY created_at DESC").all();
+        sendJson(res, 200, { projects });
+        return;
+      }
+
+      const overviewMatch = path.match(/^\/api\/projects\/([^/]+)\/overview$/);
+      if (req.method === "GET" && overviewMatch) {
+        const projectId = decodeURIComponent(overviewMatch[1]!);
+        const project = engine.getProject(projectId);
+        if (!project) {
+          sendJson(res, 404, { error: `Project not found: ${projectId}` });
+          return;
+        }
+        const lanes = engine.db.prepare("SELECT * FROM lanes WHERE project_id = ?").all(projectId);
+        const rules = engine.db
+          .prepare("SELECT * FROM rule_timeline WHERE project_id = ? ORDER BY version DESC")
+          .all(projectId);
+        const checkpoints = engine.db
+          .prepare("SELECT * FROM checkpoints WHERE project_id = ? ORDER BY created_at DESC")
+          .all(projectId);
+        const recentEvents = engine.db
+          .prepare(
+            "SELECT id, type, entity_id, agent_id, wall_time FROM event_journal WHERE project_id = ? ORDER BY logical_clock DESC, seq DESC LIMIT 20"
+          )
+          .all(projectId);
+
+        sendJson(res, 200, {
+          project,
+          current_rule: engine.getCurrentRule(projectId),
+          rules,
+          stats: engine.getProjectStats(projectId),
+          effort: computeEffortMetrics(engine, projectId),
+          lanes,
+          tasks: engine.listTasks(projectId),
+          active_sessions: engine.listActiveSessions(projectId),
+          memories: engine.listActiveMemories(projectId),
+          checkpoints,
+          open_conflicts: engine.getOpenConflicts(projectId),
+          recent_events: recentEvents,
+        });
+        return;
+      }
+
+      const tasksMatch = path.match(/^\/api\/projects\/([^/]+)\/tasks$/);
+      if (req.method === "POST" && tasksMatch) {
+        const projectId = decodeURIComponent(tasksMatch[1]!);
+        const body = await readJsonBody(req);
+        const taskId = (body.task_id as string) ?? `task_${randomUUID().slice(0, 8)}`;
+        const resEvt = engine.emitEvent({
+          type: "task.created",
+          project_id: projectId,
+          entity_id: taskId,
+          base_revision: null,
+          causal_parents: [],
+          command_id: randomUUID(),
+          payload: {
+            task_id: taskId,
+            lane_id: (body.lane_id as string | null) ?? null,
+            build_plan_id: (body.build_plan_id as string | null) ?? null,
+            title: String(body.title ?? "Untitled task"),
+            description: String(body.description ?? ""),
+            task_type: (body.task_type as "feature") ?? "feature",
+            scope_origin: (body.scope_origin as "baseline") ?? "expansion",
+            discovery_source: "user",
+            priority: (body.priority as "P2") ?? "P2",
+            acceptance_criteria: [],
+            estimated_effort: typeof body.estimated_effort === "number" ? body.estimated_effort : 1,
+          },
+        });
+        broadcastEvent("task.created", projectId);
+        sendJson(res, 201, resEvt);
+        return;
+      }
+
+      const reportMatch = path.match(/^\/api\/projects\/([^/]+)\/reports\/([^/]+)$/);
+      if (req.method === "GET" && reportMatch) {
+        const projectId = decodeURIComponent(reportMatch[1]!);
+        const reportType = decodeURIComponent(reportMatch[2]!) as ReportType;
+        sendJson(res, 200, generateReport(engine, projectId, reportType));
+        return;
+      }
+
+      const cpMatch = path.match(/^\/api\/projects\/([^/]+)\/checkpoints$/);
+      if (req.method === "POST" && cpMatch) {
+        const projectId = decodeURIComponent(cpMatch[1]!);
+        const body = await readJsonBody(req);
+        const cp = createCheckpoint(engine, {
+          project_id: projectId,
+          name: String(body.name ?? "Manual checkpoint"),
+        });
+        broadcastEvent("checkpoint.created", projectId);
+        sendJson(res, 201, cp);
+        return;
+      }
+
+      sendJson(res, 404, { error: "Not found" });
+    } catch (err) {
+      sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  return { server, broadcastEvent };
+}
