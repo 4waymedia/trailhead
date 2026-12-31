@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "pnpm -r build",
+    "build:desktop": "pnpm --filter @trailhead/desktop tauri build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test"
   },
