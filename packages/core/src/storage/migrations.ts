@@ -1,0 +1,292 @@
+import type { DatabaseSync } from "node:sqlite";
+
+export interface Migration {
+  version: number;
+  name: string;
+  sql: string;
+}
+
+export const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: "initial_phase1_schema",
+    sql: `
+      CREATE TABLE IF NOT EXISTS device_state (
+        device_id TEXT PRIMARY KEY,
+        last_seq INTEGER NOT NULL DEFAULT 0,
+        logical_clock INTEGER NOT NULL DEFAULT 0,
+        last_event_hash TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS event_journal (
+        id TEXT PRIMARY KEY,
+        schema_version INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        logical_clock INTEGER NOT NULL,
+        wall_time TEXT NOT NULL,
+        agent_id TEXT,
+        entity_id TEXT NOT NULL,
+        base_revision TEXT,
+        causal_parents_json TEXT NOT NULL,
+        command_id TEXT NOT NULL,
+        prev_event_hash TEXT,
+        payload_json TEXT NOT NULL,
+        payload_hash TEXT NOT NULL,
+        UNIQUE(device_id, seq)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_event_journal_order
+        ON event_journal(logical_clock, device_id, seq);
+
+      CREATE TABLE IF NOT EXISTS sync_outbox (
+        event_id TEXT PRIMARY KEY,
+        device_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        exported_segment TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        architecture TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active',
+        claim_policy TEXT NOT NULL DEFAULT 'advisory',
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS rule_timeline (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        content TEXT NOT NULL,
+        change_reason TEXT NOT NULL,
+        supersedes_id TEXT,
+        created_at TEXT NOT NULL,
+        logical_clock INTEGER NOT NULL,
+        device_id TEXT NOT NULL,
+        seq INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS build_plans (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        baseline_task_ids_json TEXT NOT NULL DEFAULT '[]',
+        baseline_effort_total REAL NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'active',
+        supersedes_id TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS lanes (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        parent_lane_id TEXT,
+        name TEXT NOT NULL,
+        responsibility TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        context_slice TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        lane_id TEXT,
+        build_plan_id TEXT,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        task_type TEXT NOT NULL,
+        scope_origin TEXT NOT NULL,
+        discovery_source TEXT NOT NULL DEFAULT 'user',
+        priority TEXT NOT NULL DEFAULT 'P2',
+        status TEXT NOT NULL DEFAULT 'proposed',
+        verification TEXT NOT NULL DEFAULT 'unverified',
+        acceptance_criteria_json TEXT NOT NULL DEFAULT '[]',
+        estimated_effort REAL,
+        actual_effort REAL,
+        revision INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS task_dependencies (
+        task_id TEXT NOT NULL,
+        depends_on_task_id TEXT NOT NULL,
+        PRIMARY KEY (task_id, depends_on_task_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS artifacts (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        task_id TEXT,
+        memory_id TEXT,
+        description TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS agent_sessions (
+        session_id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        lane_id TEXT,
+        task_ids_json TEXT NOT NULL DEFAULT '[]',
+        working_files_json TEXT NOT NULL DEFAULT '[]',
+        git_branch TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        started_at TEXT NOT NULL,
+        last_heartbeat TEXT NOT NULL,
+        ended_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS work_claims (
+        claim_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        task_id TEXT,
+        resource TEXT NOT NULL,
+        access_mode TEXT NOT NULL,
+        base_revision TEXT,
+        expires_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active'
+      );
+
+      CREATE TABLE IF NOT EXISTS attempts (
+        attempt_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        session_id TEXT,
+        hypothesis TEXT NOT NULL,
+        approach TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        failure_reason TEXT,
+        evidence_json TEXT NOT NULL DEFAULT '[]',
+        recommendation TEXT,
+        retry_condition TEXT,
+        git_revision TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS memories (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        lane_id TEXT,
+        kind TEXT NOT NULL,
+        content TEXT NOT NULL,
+        authority TEXT NOT NULL,
+        verification_status TEXT NOT NULL DEFAULT 'unverified',
+        source_type TEXT NOT NULL,
+        source_session_id TEXT,
+        evidence_ids_json TEXT NOT NULL DEFAULT '[]',
+        applies_to_json TEXT NOT NULL DEFAULT '[]',
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        is_private INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'active',
+        superseded_by TEXT,
+        created_at TEXT NOT NULL,
+        last_verified_at TEXT
+      );
+
+      CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+        memory_id UNINDEXED,
+        project_id UNINDEXED,
+        kind,
+        content,
+        tags
+      );
+
+      CREATE TABLE IF NOT EXISTS chat_contexts (
+        id TEXT PRIMARY KEY,
+        external_chat_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        lane_id TEXT,
+        session_id TEXT,
+        running_context_json TEXT NOT NULL,
+        promoted_memory_ids_json TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS checkpoints (
+        checkpoint_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        build_plan_id TEXT,
+        rule_version INTEGER NOT NULL,
+        git_revision TEXT,
+        event_frontier_json TEXT NOT NULL,
+        verification_status TEXT NOT NULL DEFAULT 'unverified',
+        artifact_ids_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS conflicts (
+        conflict_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        event_a_id TEXT NOT NULL,
+        event_b_id TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        resolution_note TEXT,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
+];
+
+export function runTransaction<T>(db: DatabaseSync, fn: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = fn();
+    db.exec("COMMIT");
+    return result;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+export function runMigrations(db: DatabaseSync): void {
+  db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA foreign_keys = ON;");
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at TEXT NOT NULL
+    );
+  `);
+
+  const applied = new Set<number>(
+    (db.prepare("SELECT version FROM schema_migrations").all() as Array<{ version: number }>).map(
+      (r) => r.version
+    )
+  );
+
+  for (const m of MIGRATIONS) {
+    if (applied.has(m.version)) continue;
+    runTransaction(db, () => {
+      db.exec(m.sql);
+      db.prepare("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)").run(
+        m.version,
+        m.name,
+        new Date().toISOString()
+      );
+    });
+  }
+}
