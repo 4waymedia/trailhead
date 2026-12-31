@@ -93,7 +93,19 @@ When inserting a subtask into a stage (or between stages) from the **Build timel
 
 ---
 
-## 5. MCP & Desktop Integration
+## 5. AI Plan Authoring & MCP Best-Practice Guidance
+
+When an AI agent generates a build plan from an original prompt, **Trailhead MCP** stores the plan as structured stages and steps and actively instructs the agent on best practices:
+
+- **MCP Guidance (`plan_build_pipeline` prompt + tool schemas):**
+  1. **Decompose into verifiable stages:** Group work into focused stages (typically 3–6 steps each) rather than one monolithic task.
+  2. **Pair implementation with checks:** Follow AI implementation steps with deterministic `shell_check` / `validation` steps and `human_gate` checkpoints where risk is high.
+  3. **Respect lane & file boundaries:** Assign `lane_id` and `depends_on_step_ids` explicitly so parallel agents (`Claude`, `Codex`, `Qwen`) never collide on files.
+  4. **Check history first:** Call `get_work_context` / `preview_pipeline_insertion` before adding or editing steps so prior failed `Attempt`s and active `RuleTimeline` constraints are honored.
+
+---
+
+## 6. MCP & Desktop Integration
 
 - **MCP Tools:** `create_pipeline`, `add_pipeline_step`, `preview_pipeline_insertion`, `reorder_pipeline_steps`, `assign_step_agent`, `advance_pipeline`, `pause_pipeline`.
 - **Desktop UI:** Draggable **Build timeline** with stage progress, live `current_step_id` indicator, per-step agent badges (`Claude`, `Codex`, `Qwen`, `Shell`, `Gate`), inline `+ Add subtask` / `+` insertion points, **Insert subtask** + **Preview changes** panel, **Original prompt** card, and **Simulation** / live execution controls.
