@@ -32,12 +32,72 @@ type NavSection =
   | "rules"
   | "timeline"
   | "checkpoints"
-  | "reports";
+  | "reports"
+  | "settings";
 
-const API_BASE = "http://127.0.0.1:4318";
+const API_BASE = "http://127.0.0.1:47418";
+
+const DEMO_TOUR_STEPS: Array<{ id: NavSection; title: string; description: string }> = [
+  {
+    id: "overview",
+    title: "Project Overview",
+    description:
+      "Your Mission Control view: track Build Plan completion, verified vs. blocked tasks, active AI agents, and items needing attention in real time.",
+  },
+  {
+    id: "tasks",
+    title: "Classified Tasks",
+    description:
+      "Every task separates type (feature, bug, fix) from scope origin (baseline, expansion, unplanned) and requires verified completion—not just 'AI says done'.",
+  },
+  {
+    id: "lanes",
+    title: "Work Lanes",
+    description:
+      "Lanes isolate parallel workstreams (like Road network or Flight training) so multiple AI agents can work simultaneously without stepping on each other.",
+  },
+  {
+    id: "agents",
+    title: "Active Agents & Handoffs",
+    description:
+      "Monitor live Claude, Codex, and local model sessions, their WorkClaim file locks, and hand off stuck lanes without re-explaining context.",
+  },
+  {
+    id: "memory",
+    title: "Provenance-Ranked Memory",
+    description:
+      "Searchable architectural decisions and constraints ranked by authority (user mandate vs. agent observation) so agents never repeat failed attempts.",
+  },
+  {
+    id: "rules",
+    title: "Rules & Conflict Resolution",
+    description:
+      "View the active project ruleset and resolve any concurrent offline edits or rule conflicts flagged by the event journal.",
+  },
+  {
+    id: "timeline",
+    title: "Rule & Event Timeline",
+    description:
+      "Audit every immutable rule switch—when it changed, why it changed, and which version was active at any checkpoint.",
+  },
+  {
+    id: "checkpoints",
+    title: "Project Checkpoints",
+    description:
+      "Save named, verified states (linking rule version, Git revision, and event frontier) so you can compare what changed since your last working build.",
+  },
+  {
+    id: "reports",
+    title: "Insights & Reports",
+    description:
+      "Generate deterministic executive summaries, standups, scope-expansion metrics, and failure analyses directly from the Core Engine.",
+  },
+];
 
 export default function App() {
   const [nav, setNav] = useState<NavSection>("overview");
+  const [showStartScreen, setShowStartScreen] = useState(true);
+  const [tourStep, setTourStep] = useState<number | null>(null);
   const [demoMode, setDemoMode] = useState(true);
   const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([{ id: "gps_rally", name: "GPS Rally" }]);
   const [selectedProjectId, setSelectedProjectId] = useState("gps_rally");
@@ -47,6 +107,15 @@ export default function App() {
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskType, setNewTaskType] = useState("feature");
   const [newTaskScope, setNewTaskScope] = useState("expansion");
+  const [showBootstrap, setShowBootstrap] = useState(false);
+  const [bootName, setBootName] = useState("");
+  const [bootDesc, setBootDesc] = useState("");
+  const [bootDir, setBootDir] = useState("");
+  const [bootResult, setBootResult] = useState<string | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [bootLoading, setBootLoading] = useState(false);
+  const [ownerName, setOwnerName] = useState("Paul Gemignani");
+  const [ownerRole, setOwnerRole] = useState("Project owner");
   const [liveStatus, setLiveStatus] = useState<"demo" | "connected" | "offline">("demo");
 
   const fetchLive = async (targetProjectId = selectedProjectId) => {
@@ -171,6 +240,52 @@ export default function App() {
     return () => es.close();
   }, [demoMode, selectedProjectId]);
 
+  const handleBootstrapProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bootName.trim()) return;
+    setBootError(null);
+    setBootResult(null);
+    setBootLoading(true);
+    const projectId = bootName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    try {
+      const res = await fetch(`${API_BASE}/api/projects/bootstrap`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          project_id: projectId,
+          name: bootName.trim(),
+          description: bootDesc.trim(),
+          target_dir: bootDir.trim() || undefined,
+        }),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        setBootError(errBody.error ?? `Server returned HTTP ${res.status}`);
+        return;
+      }
+      const json = (await res.json()) as { project_id: string; written_files: string[] };
+      setDemoMode(false);
+      setTourStep(null);
+      setSelectedProjectId(json.project_id);
+      setBootResult(
+        json.written_files.length > 0
+          ? `Bootstrapped ${json.project_id} & wrote ${json.written_files.length} AI files.`
+          : `Bootstrapped ${json.project_id}.`
+      );
+      setBootName("");
+      setBootDesc("");
+      setBootDir("");
+      await fetchLive(json.project_id);
+      setShowBootstrap(false);
+    } catch {
+      setBootError(
+        `Could not reach Core API at ${API_BASE}. Make sure @trailhead/server is running (or rebuild the Tauri installer).`
+      );
+    } finally {
+      setBootLoading(false);
+    }
+  };
+
   const handleResolveConflict = async (conflictId: string) => {
     if (demoMode) return;
     await fetch(`${API_BASE}/api/projects/${encodeURIComponent(data.project.id)}/conflicts/${encodeURIComponent(conflictId)}/resolve`, {
@@ -227,7 +342,13 @@ export default function App() {
           return (
             <button
               key={item.id}
-              onClick={() => setNav(item.id)}
+              onClick={() => {
+                setNav(item.id);
+                if (tourStep !== null) {
+                  const idx = DEMO_TOUR_STEPS.findIndex((s) => s.id === item.id);
+                  if (idx !== -1) setTourStep(idx);
+                }
+              }}
               className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition ${
                 active ? "bg-blue-600 text-white" : "text-slate-300 hover:bg-slate-800 hover:text-white"
               }`}
@@ -246,19 +367,91 @@ export default function App() {
     </div>
   );
 
+  if (showStartScreen) {
+    return (
+      <div className="min-h-screen bg-[#0F1B2D] text-slate-100 flex items-center justify-center p-6">
+        <div className="max-w-2xl w-full bg-slate-900/80 border border-slate-800 rounded-3xl p-8 md:p-10 shadow-2xl space-y-8">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-blue-600 flex items-center justify-center">
+              <Mountain className="w-6 h-6 text-white" />
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight">Trailhead</h1>
+              <p className="text-sm text-slate-400">Portable AI Development Operating System</p>
+            </div>
+          </div>
+
+          <p className="text-slate-300 text-sm leading-relaxed">
+            Coordinate Claude, Codex, and local models with shared engineering memory, work claims, and verified progress.
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <button
+              onClick={() => {
+                setDemoMode(true);
+                setNav("overview");
+                setTourStep(0);
+                setShowStartScreen(false);
+              }}
+              className="text-left p-5 rounded-2xl border border-slate-700 bg-slate-800/60 hover:bg-slate-800 hover:border-blue-500/60 transition group"
+            >
+              <div className="text-base font-semibold text-white mb-1 group-hover:text-blue-400">
+                Demo
+              </div>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Explore the GPS Rally sample workspace with lanes, active agents, rules, and checkpoints.
+              </p>
+            </button>
+
+            <button
+              onClick={async () => {
+                setDemoMode(false);
+                setTourStep(null);
+                setShowStartScreen(false);
+                try {
+                  const res = await fetch(`${API_BASE}/api/projects`);
+                  const json = res.ok ? ((await res.json()) as { projects: Array<{ id: string }> }) : { projects: [] };
+                  if (json.projects.length === 0) {
+                    setBootResult(null);
+                    setShowBootstrap(true);
+                  }
+                } catch {
+                  setBootResult(null);
+                  setShowBootstrap(true);
+                }
+              }}
+              className="text-left p-5 rounded-2xl border border-blue-500/50 bg-blue-600/20 hover:bg-blue-600/30 hover:border-blue-400 transition group"
+            >
+              <div className="text-base font-semibold text-white mb-1">
+                Begin
+              </div>
+              <p className="text-xs text-blue-200/80 leading-relaxed">
+                Connect to your live Core Engine, open an existing project, or bootstrap a new repository.
+              </p>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-screen bg-slate-50 text-slate-900 overflow-hidden">
       {/* Dark Navy Sidebar */}
       <aside className="w-60 bg-[#0F1B2D] text-slate-100 flex flex-col justify-between p-4 shrink-0">
         <div>
-          <div className="flex items-center gap-2.5 px-2 mb-5">
+          <button
+            onClick={() => setShowStartScreen(true)}
+            className="flex items-center gap-2.5 px-2 mb-5 w-full text-left hover:opacity-90 transition"
+            title="Return to Start Screen"
+          >
             <div className="w-7 h-7 rounded-md bg-blue-600 flex items-center justify-center">
               <Mountain className="w-4 h-4 text-white" />
             </div>
             <span className="text-lg font-bold tracking-tight">Trailhead</span>
-          </div>
+          </button>
 
-          <div className="px-3 py-2 mb-6 rounded-lg bg-slate-800/80 border border-slate-700/70 flex items-center justify-between gap-2 text-sm">
+          <div className="px-3 py-2 mb-2 rounded-lg bg-slate-800/80 border border-slate-700/70 flex items-center justify-between gap-2 text-sm">
             <select
               value={selectedProjectId}
               onChange={(e) => setSelectedProjectId(e.target.value)}
@@ -272,6 +465,17 @@ export default function App() {
             </select>
             <span className={`w-2 h-2 rounded-full shrink-0 ${liveStatus === "connected" ? "bg-emerald-400" : liveStatus === "demo" ? "bg-blue-400" : "bg-amber-400"}`} />
           </div>
+          <button
+            onClick={() => {
+              setBootResult(null);
+              setBootError(null);
+              setShowBootstrap(true);
+            }}
+            className="w-full mb-5 px-3 py-1.5 rounded-lg border border-slate-700/80 text-xs font-medium text-slate-300 hover:bg-slate-800 flex items-center justify-center gap-1.5"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Bootstrap Project
+          </button>
 
           {navGroup("Workspace", [
             { id: "overview", label: "Overview", icon: LayoutGrid },
@@ -290,18 +494,33 @@ export default function App() {
           {navGroup("Insights", [{ id: "reports", label: "Reports", icon: BarChart3 }])}
         </div>
 
-        <div className="pt-4 border-t border-slate-800 space-y-3">
-          <div className="flex items-center gap-2.5 px-2 text-sm text-slate-400">
+        <div className="pt-4 border-t border-slate-800 space-y-2">
+          <button
+            onClick={() => setNav("settings")}
+            className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-sm transition ${
+              nav === "settings" ? "bg-blue-600 text-white" : "text-slate-400 hover:bg-slate-800 hover:text-white"
+            }`}
+          >
             <Settings className="w-4 h-4" />
             <span>Settings</span>
-          </div>
-          <div className="flex items-center gap-2.5 px-2">
-            <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-xs font-bold">PG</div>
-            <div>
-              <div className="text-sm font-medium leading-tight">Paul Gemignani</div>
-              <div className="text-xs text-slate-400">Project owner</div>
+          </button>
+          <button
+            onClick={() => setNav("settings")}
+            className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-left hover:bg-slate-800 transition"
+          >
+            <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-xs font-bold shrink-0">
+              {ownerName
+                .split(" ")
+                .map((p) => p[0])
+                .join("")
+                .slice(0, 2)
+                .toUpperCase() || "PG"}
             </div>
-          </div>
+            <div className="min-w-0">
+              <div className="text-sm font-medium leading-tight truncate">{ownerName}</div>
+              <div className="text-xs text-slate-400 truncate">{ownerRole}</div>
+            </div>
+          </button>
         </div>
       </aside>
 
@@ -334,6 +553,55 @@ export default function App() {
         </header>
 
         <main className="flex-1 overflow-y-auto p-6 space-y-6">
+          {demoMode && tourStep !== null && DEMO_TOUR_STEPS[tourStep] && (
+            <div className="bg-blue-600 text-white rounded-2xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-blue-100">
+                  Demo Walkthrough · Step {tourStep + 1} of {DEMO_TOUR_STEPS.length} — {DEMO_TOUR_STEPS[tourStep]!.title}
+                </div>
+                <p className="text-sm text-white/95 mt-0.5">{DEMO_TOUR_STEPS[tourStep]!.description}</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  disabled={tourStep === 0}
+                  onClick={() => {
+                    const prev = Math.max(0, tourStep - 1);
+                    setTourStep(prev);
+                    setNav(DEMO_TOUR_STEPS[prev]!.id);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 disabled:opacity-40 text-xs font-medium"
+                >
+                  Previous
+                </button>
+                {tourStep < DEMO_TOUR_STEPS.length - 1 ? (
+                  <button
+                    onClick={() => {
+                      const next = tourStep + 1;
+                      setTourStep(next);
+                      setNav(DEMO_TOUR_STEPS[next]!.id);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-white text-blue-700 hover:bg-blue-50 text-xs font-semibold"
+                  >
+                    Next Screen &gt;
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => setTourStep(null)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-400 text-slate-900 hover:bg-emerald-300 text-xs font-semibold"
+                  >
+                    Finish Tour
+                  </button>
+                )}
+                <button
+                  onClick={() => setTourStep(null)}
+                  className="px-2.5 py-1.5 rounded-lg text-xs text-blue-100 hover:text-white"
+                >
+                  Skip
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between">
             <h1 className="text-2xl font-bold tracking-tight capitalize">
               {nav === "overview" ? "Project overview" : nav}
@@ -618,8 +886,76 @@ export default function App() {
               </span>
             </div>
           )}
+
+          {nav === "settings" && (
+            <div className="bg-white rounded-xl border border-slate-200 p-6 max-w-xl space-y-5">
+              <div>
+                <h2 className="text-base font-semibold mb-1">Owner Profile</h2>
+                <p className="text-xs text-slate-500 mb-3">Used to attribute rule approvals, checkpoints, and conflict resolutions.</p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <input
+                    value={ownerName}
+                    onChange={(e) => setOwnerName(e.target.value)}
+                    placeholder="Owner name"
+                    className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                  />
+                  <input
+                    value={ownerRole}
+                    onChange={(e) => setOwnerRole(e.target.value)}
+                    placeholder="Role"
+                    className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                  />
+                </div>
+              </div>
+              <div className="pt-4 border-t border-slate-100">
+                <h2 className="text-base font-semibold mb-1">Core Engine Connection</h2>
+                <div className="text-xs text-slate-600 space-y-1">
+                  <div>Endpoint: <code className="bg-slate-100 px-1.5 py-0.5 rounded">{API_BASE}</code></div>
+                  <div>Status: <span className="font-semibold capitalize">{liveStatus}</span></div>
+                </div>
+              </div>
+            </div>
+          )}
         </main>
       </div>
+
+      {/* Bootstrap Project Modal */}
+      {showBootstrap && (
+        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50">
+          <form onSubmit={handleBootstrapProject} className="bg-white rounded-2xl border border-slate-200 p-6 w-full max-w-md space-y-4">
+            <h3 className="text-lg font-bold">Bootstrap New Project</h3>
+            <input
+              required
+              value={bootName}
+              onChange={(e) => setBootName(e.target.value)}
+              placeholder="Project name (e.g. GPS Rally)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            <input
+              value={bootDesc}
+              onChange={(e) => setBootDesc(e.target.value)}
+              placeholder="Short description"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            <input
+              value={bootDir}
+              onChange={(e) => setBootDir(e.target.value)}
+              placeholder="Optional repo folder (exports CLAUDE.md & .agents/)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            {bootError && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 p-2.5 rounded-lg">{bootError}</div>}
+            {bootResult && <div className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 p-2.5 rounded-lg">{bootResult}</div>}
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowBootstrap(false)} className="px-4 py-2 text-sm text-slate-600">
+                Close
+              </button>
+              <button type="submit" disabled={bootLoading} className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium disabled:opacity-50">
+                {bootLoading ? "Bootstrapping..." : "Bootstrap"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* New Task Modal */}
       {showNewTask && (

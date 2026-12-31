@@ -27,6 +27,9 @@ AI-assisted development suffers from context lock-in, repeated failed approaches
 
 ## 2. Core Ruleset & Technical Corrections
 
+> **Foundational Rule:** *Store knowledge once. Assign it a stable identity. Reference it wherever needed. Resolve it at the appropriate level of detail when required.*
+> Both **Trailhead Desktop**, **Trailhead MCP**, and **Trailhead Bot** share the same canonical entities by stable ID and resolve summaries or full details on demand (progressive L0–L5 resolution).
+
 1. **Internal Session UUIDs + Structured `running_context`:**
    - Use internal UUIDs for `AgentSession` and `ChatContext`, mapped to external client `chat_id`s.
    - Store a capped, structured `running_context` JSON object—plus **periodic durable updates** (not only on session end) so unexpected crashes never lose state.
@@ -130,6 +133,11 @@ Permissions are enforced by the **Core Engine** from the authenticated caller's 
 | Approve architecture / Switch global rules / Publish / Purge | — | — | — | ✓ |
 
 Includes: authenticated local API, project filesystem boundaries, secret detection/redaction, private-memory exclusion from public bundles, read-only MCP mode, audit logging, prompt-injection guards on imported content, and encrypted backups.
+
+### Agent Permission Ledger & Instant Revocation (`PermissionGrant`)
+Every permission granted to an AI system from a chat or session is recorded as an auditable `PermissionGrant` (`grant_id`, `project_id`, `agent_id`, `session_id`, `external_chat_id`, `capability`, `scope`, `granted_at`, `expires_at`, `status`: `active | revoked | expired`, `revoked_at`) via `permission.granted` / `permission.revoked` / `permissions.revoked_all` events:
+- **Per-Chat & Per-Agent Visibility:** Users can inspect every permission granted from any `external_chat_id` or to any AI system (`Claude`, `Codex`, `Qwen`, etc.) in **Trailhead Desktop**.
+- **Instant Revocation:** Users can revoke an individual grant or **Revoke All Permissions** (for a chat, an agent, or the entire project) with one click—immediately blocking further Core, MCP, and Trailhead Bot actions from that grant.
 
 ---
 
