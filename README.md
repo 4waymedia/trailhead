@@ -4,6 +4,8 @@
 
 Trailhead gives **Claude, Codex, Antigravity, CLI agents, and local models** a shared, verifiable understanding of your project—without context lock-in, repeated failed approaches, or file-edit collisions.
 
+> **Footprint:** Source `~0.03 MB` · Git `.git` `0.33 MB` · Desktop UI bundle `0.26 MB` (`~83 kB` gzipped) · Core Engine `dist` `0.74 MB` · Dev `node_modules` `180.45 MB` *(Tauri 2 native installer not yet built)*
+
 ---
 
 ## The Trailhead Suite
@@ -84,9 +86,10 @@ trailhead/
 | **4 — Coordination & Git** | Git worktree integration, directed dependencies & acceptance verification | Complete |
 | **5 — Reporting & Exports** | Effort-weighted metrics, managed `CLAUDE.md` / `.agents/` compiler & checkpoints | Complete |
 | **6 — Trailhead Desktop** | Tauri 2 + Rust control center, timeline, lane tree & live agent monitors | Complete |
-| **7 — Cloud Sync** | Multi-device immutable JSONL segment replication & conflict UI | Complete |
-| **8 — Publishing** | Sanitized read-only bundles & CDN/S3 integration | Complete |
-| **9 — Intelligence** | Optional embeddings (`sqlite-vec`), local models & semantic compression | Next (Optional) |
+| **7 — Cloud Sync** | Immutable JSONL segment sync & conflict UI (Dropbox/Drive adapter planned) | Partial (`awaiting_merge`) |
+| **8 — Publishing** | Sanitized static bundle & redaction (Direct S3/R2/CDN upload planned) | Partial (`awaiting_merge`) |
+| **8.5 — Lifecycle Gate** | Machine-readable `docs/features.json` registry & Core-only completion gate | In PR (`phase-7-8/sync-and-publishing`) |
+| **9 — Intelligence** | Optional embeddings (`sqlite-vec`), local models & semantic compression | Planned |
 
 ---
 

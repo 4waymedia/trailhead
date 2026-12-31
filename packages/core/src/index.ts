@@ -11,3 +11,4 @@ export * from "./exports/AiFileCompiler.js";
 export * from "./checkpoints/CheckpointEngine.js";
 export * from "./sync/SyncEngine.js";
 export * from "./publishing/BundlePublisher.js";
+export * from "./lifecycle/FeatureRegistry.js";

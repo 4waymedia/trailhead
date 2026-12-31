@@ -5,6 +5,7 @@ import {
   computeEffortMetrics,
   createCheckpoint,
   generateReport,
+  resolveConflict,
   type ReportType,
 } from "@trailhead/core";
 
@@ -180,6 +181,17 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
         });
         broadcastEvent("checkpoint.created", projectId);
         sendJson(res, 201, cp);
+        return;
+      }
+
+      const conflictMatch = path.match(/^\/api\/projects\/([^/]+)\/conflicts\/([^/]+)\/resolve$/);
+      if (req.method === "POST" && conflictMatch) {
+        const projectId = decodeURIComponent(conflictMatch[1]!);
+        const conflictId = decodeURIComponent(conflictMatch[2]!);
+        const body = await readJsonBody(req);
+        resolveConflict(engine, conflictId, String(body.resolution_note ?? "Resolved via desktop"));
+        broadcastEvent("conflict.resolved", projectId);
+        sendJson(res, 200, { conflict_id: conflictId, status: "resolved" });
         return;
       }
 
