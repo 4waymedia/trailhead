@@ -1,26 +1,101 @@
 # Trailhead
 
-**Portable AI Development Operating System** — a local-first, deterministic Core Engine, MCP Server, CLI, and Tauri 2 Desktop GUI for multi-agent project tracking, engineering memory, work claims, and verified progress reporting.
+**A Portable AI Development Operating System** — local-first project management, engineering memory, multi-agent coordination, and autonomous execution.
 
-## Why Trailhead?
-- **No context lock-in:** Switch between Claude, Codex, Antigravity, CLI agents, and local models without losing project state, decisions, or failed attempts.
-- **Event-sourced & cloud-safe:** Transactional local SQLite + FTS5 projections backed by an append-only event journal and immutable JSONL sync segments (safe for Dropbox/Google Drive).
-- **Attempt & failure memory:** Record hypotheses, approaches, failures, and evidence so agents never repeat dead-end solutions.
-- **Multi-agent coordination:** `AgentSession` heartbeats and `WorkClaim` file/module reservations prevent overlapping edits.
-- **Verified completion:** Implementation complete is distinct from verified passed via structured `AcceptanceCriterion` and `TestRun` evidence.
+Trailhead gives **Claude, Codex, Antigravity, CLI agents, and local models** a shared, verifiable understanding of your project—without context lock-in, repeated failed approaches, or file-edit collisions.
 
-## Architecture
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full v3 specification, data model, event envelope, conflict resolution policy, and Phases 0–9 roadmap.
+---
+
+## The Trailhead Suite
+
+| Product | Role | Package |
+| :--- | :--- | :--- |
+| **Trailhead** | Project management, build plans, checkpoints, and Tauri 2 desktop control center | `apps/desktop` + `packages/core` |
+| **Trailhead MCP** | Project memory, `get_work_context` compiler, provenance, rule timelines, and attempt intelligence | `packages/mcp` + `packages/core` |
+| **Trailhead Bot** | Autonomous orchestration—picks unblocked tasks, manages `WorkClaim`s / Git worktrees, dispatches agents, and runs verification | `packages/bot` + `packages/cli` |
+
+---
+
+## Preview
+
+<!-- Add screenshots of the Trailhead desktop UI here -->
+> *Screenshots coming soon.*
+
+---
+
+## Core Capabilities
+
+- **No Context Lock-In:** Switch freely between AI tools and models. Each session tracks a structured, token-budgeted `running_context` and provenance-ranked memories.
+- **Event-Sourced & Cloud-Safe Persistence:** Writes commit atomically to a local SQLite (`node:sqlite` + FTS5) event journal and export as immutable JSONL segments (`events/<device_id>/...`), avoiding live `.db` lock corruption in Dropbox or Google Drive.
+- **Attempt & Failure Memory:** Records engineering hypotheses, approaches, outcomes, failure reasons, and retry conditions (`Attempt`) so new agents never repeat dead-end solutions.
+- **Multi-Agent Coordination (`AgentSession` + `WorkClaim`):** Tracks active sessions, heartbeats, and file/module ownership (`advisory`, `strict`, or `isolated` Git worktree policies).
+- **Orthogonal Task Classification & Inbox:** Separates `task_type` (`feature`, `bug`, `fix`, `refactor`, etc.) from `scope_origin` (`baseline`, `expansion`, `unplanned`), `priority`, `status`, and `verification`.
+- **Verified Completion:** Implementation complete is distinct from verified passed—tasks track structured `AcceptanceCriterion` and `TestRun` evidence.
+- **Rule Timeline System:** Immutable, versioned rule switches (`rule.switched`) with `change_reason` and causal conflict detection.
+- **Derived AI Context Files:** Compiles DB state into `CLAUDE.md`, root `AGENTS.md`, `.agents/`, `BLUEPRINT.md`, and `SUMMARY.md` using managed sections so user-authored content is never clobbered.
+
+---
+
+## Why Tauri 2 + Rust + TypeScript Core?
+
+Trailhead separates **domain truth** from **OS-level speed**:
+
+- **TypeScript / Node Core Engine (`@trailhead/core`):** Owns schemas (Zod), event-journal replay, FTS5 search, conflict policies, `get_work_context` assembly, and the MCP protocol (`@modelcontextprotocol/sdk`).
+- **Tauri 2 Desktop App (`apps/desktop`):**
+  - **Chromium-Based Rendering (WebView2 on Windows):** Full modern web UI for dependency graphs, lane trees, rule timeline diffs, scope-creep charts, and live streaming terminals—without Electron’s ~150 MB+ binary or ~300–600 MB RAM overhead.
+  - **Memory Headroom for Local AI:** Keeps the desktop shell lightweight (~30–60 MB RAM), leaving memory free for local models (Qwen/Ollama), IDEs, and heavy builds.
+  - **Packaged Distribution:** Compiles into a single native installer (`.msi`/`.exe`/`.dmg`) bundling the UI, Trailhead MCP, and Trailhead Bot.
+  - **Native Rust Capabilities:**
+    - **Process Supervision:** Spawn, stream, rate-limit, and cleanly terminate concurrent CLI agents (`claude`, `codex`, `qwen`).
+    - **Real-Time File Watchers (`notify`):** Detect untracked edits outside active `WorkClaim`s.
+    - **Fast Secret Scanning & Redaction:** Scan diffs and memories before journaling or publishing.
+    - **Git Worktrees & Diffs:** Manage isolated per-lane worktrees and checkpoint diffs.
+    - **Parallel Hashing & Sync Packing:** Multi-threaded SHA-256 artifact hashing and compressed sync bundles.
+    - **OS Keychain Security:** Store API keys and encryption keys in the OS Credential Manager / Keychain (`keyring`).
+
+---
 
 ## Workspace Layout
-- `packages/core` — Domain schemas (Zod), event envelope, conflict policies, SQLite + FTS5 event journal & projections, context compiler, and report engine.
-- `packages/mcp` — Thin MCP server adapter (`stdio` / Streamable HTTP). *(Phase 2)*
-- `packages/cli` — Thin CLI adapter (`trailhead`). *(Phase 2)*
-- `apps/desktop` — Thin Tauri 2 Desktop GUI. *(Phase 6)*
+
+```text
+trailhead/
+├── docs/
+│   └── ARCHITECTURE.md   # Full v3 specification, data model & conflict policy
+├── packages/
+│   ├── core/             # Zod schemas, event journal, SQLite + FTS5, ContextCompiler
+│   ├── mcp/              # Trailhead MCP server (stdio + tools/resources)
+│   ├── cli/              # Thin CLI adapter (trailhead)
+│   └── bot/              # Trailhead Bot autonomous orchestrator (upcoming)
+└── apps/
+    └── desktop/          # Trailhead Tauri 2 desktop control center (upcoming)
+```
+
+---
+
+## Roadmap
+
+| Phase | Deliverable | Status |
+| :--- | :--- | :--- |
+| **0 — Specification** | Schemas, invariants, event envelope, conflict policy & GPS Rally fixture | Complete |
+| **1 — Foundation** | `node:sqlite` + FTS5, transactional event journal, deterministic replay & conflict detection | Complete |
+| **2 — Working MCP & CLI** | `@trailhead/mcp`, `@trailhead/cli`, `get_work_context` profiles & `WorkClaim` collisions | In PR (`phase-2/mcp-and-cli`) |
+| **3 — Engineering Memory** | Compaction, provenance/authority scoring, `switch_rule` & handoffs | Planned |
+| **4 — Coordination & Git** | Git worktree integration, directed dependencies & acceptance verification | Planned |
+| **5 — Reporting & Exports** | Effort-weighted metrics, managed `CLAUDE.md` / `.agents/` compiler & checkpoints | Planned |
+| **6 — Trailhead Desktop** | Tauri 2 + Rust control center, timeline, lane tree & live agent monitors | Planned |
+| **7 — Cloud Sync** | Multi-device immutable JSONL segment replication & conflict UI | Planned |
+| **8 — Publishing** | Sanitized read-only bundles & CDN/S3 integration | Planned |
+| **9 — Intelligence** | Optional embeddings (`sqlite-vec`), local models & semantic compression | Planned |
+
+---
 
 ## Development
+
 ```bash
 pnpm install
-pnpm test
+pnpm build
 pnpm typecheck
+pnpm test
 ```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete technical specification.
