@@ -79,7 +79,7 @@ trailhead/
 | :--- | :--- | :--- |
 | **0 — Specification** | Schemas, invariants, event envelope, conflict policy & GPS Rally fixture | Complete |
 | **1 — Foundation** | `node:sqlite` + FTS5, transactional event journal, deterministic replay & conflict detection | Complete |
-| **2 — Working MCP & CLI** | `@trailhead/mcp`, `@trailhead/cli`, `get_work_context` profiles & `WorkClaim` collisions | In PR (`phase-2/mcp-and-cli`) |
+| **2 — Working MCP & CLI** | `@trailhead/mcp`, `@trailhead/cli`, `get_work_context` profiles & `WorkClaim` collisions | Complete |
 | **3 — Engineering Memory** | Compaction, provenance/authority scoring, `switch_rule` & handoffs | Planned |
 | **4 — Coordination & Git** | Git worktree integration, directed dependencies & acceptance verification | Planned |
 | **5 — Reporting & Exports** | Effort-weighted metrics, managed `CLAUDE.md` / `.agents/` compiler & checkpoints | Planned |
@@ -87,6 +87,14 @@ trailhead/
 | **7 — Cloud Sync** | Multi-device immutable JSONL segment replication & conflict UI | Planned |
 | **8 — Publishing** | Sanitized read-only bundles & CDN/S3 integration | Planned |
 | **9 — Intelligence** | Optional embeddings (`sqlite-vec`), local models & semantic compression | Planned |
+
+---
+
+## Trailhead MCP Spec
+
+Trailhead MCP (`@trailhead/mcp`) exposes project state, token-budgeted context assembly (`get_work_context`), FTS5 memory search, `Attempt` failure tracking, `AgentSession` heartbeats, and `WorkClaim` collision detection over `stdio`.
+
+See [docs/MCP_SPEC.md](docs/MCP_SPEC.md) for the full tool, resource, prompt, and `mcp.json` client configuration specification.
 
 ---
 
@@ -99,4 +107,4 @@ pnpm typecheck
 pnpm test
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete technical specification and [docs/ROADMAP.md](docs/ROADMAP.md) for the detailed phase checklist and live status.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete technical specification, [docs/MCP_SPEC.md](docs/MCP_SPEC.md) for the MCP protocol spec, and [docs/ROADMAP.md](docs/ROADMAP.md) for the detailed phase checklist and live status.
