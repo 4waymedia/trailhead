@@ -715,6 +715,155 @@ export class TrailheadEngine {
         break;
       }
 
+      case "pipeline.created": {
+        this.db
+          .prepare(
+            `INSERT INTO pipelines (pipeline_id, project_id, name, original_prompt, active_step_id, auto_advance, status, created_at, updated_at)
+             VALUES (?, ?, ?, ?, NULL, ?, 'draft', ?, ?)`
+          )
+          .run(
+            event.payload.pipeline_id,
+            event.project_id,
+            event.payload.name,
+            event.payload.original_prompt,
+            event.payload.auto_advance ? 1 : 0,
+            event.wall_time,
+            event.wall_time
+          );
+        break;
+      }
+
+      case "pipeline.step_added": {
+        this.db
+          .prepare(
+            `INSERT INTO pipeline_steps (
+              step_id, pipeline_id, project_id, stage_name, order_index, kind, title,
+              assigned_agent, lane_id, task_id, prompt_or_command, verification_command,
+              depends_on_json, status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+          )
+          .run(
+            event.payload.step_id,
+            event.payload.pipeline_id,
+            event.project_id,
+            event.payload.stage_name,
+            event.payload.order_index,
+            event.payload.kind,
+            event.payload.title,
+            event.payload.assigned_agent,
+            event.payload.lane_id,
+            event.payload.task_id,
+            event.payload.prompt_or_command,
+            event.payload.verification_command,
+            JSON.stringify(event.payload.depends_on_step_ids),
+            event.wall_time,
+            event.wall_time
+          );
+        this.db
+          .prepare(
+            `UPDATE pipelines SET active_step_id = COALESCE(active_step_id, ?), updated_at = ? WHERE pipeline_id = ?`
+          )
+          .run(event.payload.step_id, event.wall_time, event.payload.pipeline_id);
+        break;
+      }
+
+      case "pipeline.steps_reordered": {
+        const stmt = this.db.prepare(
+          "UPDATE pipeline_steps SET order_index = ?, updated_at = ? WHERE pipeline_id = ? AND step_id = ?"
+        );
+        event.payload.ordered_step_ids.forEach((stepId, idx) => {
+          stmt.run(idx, event.wall_time, event.payload.pipeline_id, stepId);
+        });
+        this.db
+          .prepare("UPDATE pipelines SET updated_at = ? WHERE pipeline_id = ?")
+          .run(event.wall_time, event.payload.pipeline_id);
+        break;
+      }
+
+      case "pipeline.step_updated": {
+        const existing = this.db
+          .prepare("SELECT status, assigned_agent, attempt_id, test_run_id FROM pipeline_steps WHERE step_id = ?")
+          .get(event.payload.step_id) as
+          | { status: string; assigned_agent: string; attempt_id: string | null; test_run_id: string | null }
+          | undefined;
+        if (!existing) break;
+        this.db
+          .prepare(
+            `UPDATE pipeline_steps
+             SET status = ?, assigned_agent = ?, attempt_id = ?, test_run_id = ?, updated_at = ?
+             WHERE step_id = ?`
+          )
+          .run(
+            event.payload.status ?? existing.status,
+            event.payload.assigned_agent ?? existing.assigned_agent,
+            event.payload.attempt_id !== undefined ? event.payload.attempt_id : existing.attempt_id,
+            event.payload.test_run_id !== undefined ? event.payload.test_run_id : existing.test_run_id,
+            event.wall_time,
+            event.payload.step_id
+          );
+        if (event.payload.status === "running") {
+          this.db
+            .prepare("UPDATE pipelines SET active_step_id = ?, status = 'running', updated_at = ? WHERE pipeline_id = ?")
+            .run(event.payload.step_id, event.wall_time, event.payload.pipeline_id);
+        }
+        break;
+      }
+
+      case "permission.granted": {
+        this.db
+          .prepare(
+            `INSERT INTO permission_grants (
+              grant_id, project_id, agent_id, session_id, external_chat_id,
+              capability, scope, status, granted_at, expires_at, revoked_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, NULL)`
+          )
+          .run(
+            event.payload.grant_id,
+            event.project_id,
+            event.payload.agent_id,
+            event.payload.session_id,
+            event.payload.external_chat_id,
+            event.payload.capability,
+            event.payload.scope,
+            event.wall_time,
+            event.payload.expires_at
+          );
+        break;
+      }
+
+      case "permission.revoked": {
+        this.db
+          .prepare("UPDATE permission_grants SET status = 'revoked', revoked_at = ? WHERE grant_id = ?")
+          .run(event.wall_time, event.payload.grant_id);
+        break;
+      }
+
+      case "permissions.revoked_all": {
+        if (event.payload.external_chat_id) {
+          this.db
+            .prepare(
+              `UPDATE permission_grants SET status = 'revoked', revoked_at = ?
+               WHERE project_id = ? AND external_chat_id = ? AND status = 'active'`
+            )
+            .run(event.wall_time, event.project_id, event.payload.external_chat_id);
+        } else if (event.payload.agent_id) {
+          this.db
+            .prepare(
+              `UPDATE permission_grants SET status = 'revoked', revoked_at = ?
+               WHERE project_id = ? AND agent_id = ? AND status = 'active'`
+            )
+            .run(event.wall_time, event.project_id, event.payload.agent_id);
+        } else {
+          this.db
+            .prepare(
+              `UPDATE permission_grants SET status = 'revoked', revoked_at = ?
+               WHERE project_id = ? AND status = 'active'`
+            )
+            .run(event.wall_time, event.project_id);
+        }
+        break;
+      }
+
       default:
         break;
     }

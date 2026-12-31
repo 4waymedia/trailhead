@@ -6,7 +6,11 @@ import {
   createCheckpoint,
   exportAiFiles,
   generateReport,
+  listPermissions,
+  listPipelinesForProject,
+  previewPipelineInsertion,
   resolveConflict,
+  revokeAllPermissions,
   type ReportType,
 } from "@trailhead/core";
 
@@ -263,6 +267,57 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
         resolveConflict(engine, conflictId, String(body.resolution_note ?? "Resolved via desktop"));
         broadcastEvent("conflict.resolved", projectId);
         sendJson(res, 200, { conflict_id: conflictId, status: "resolved" });
+        return;
+      }
+
+      const pipelinesMatch = path.match(/^\/api\/projects\/([^/]+)\/pipelines$/);
+      if (req.method === "GET" && pipelinesMatch) {
+        const projectId = decodeURIComponent(pipelinesMatch[1]!);
+        sendJson(res, 200, { pipelines: listPipelinesForProject(engine, projectId) });
+        return;
+      }
+
+      const previewMatch = path.match(/^\/api\/projects\/([^/]+)\/pipelines\/preview-insertion$/);
+      if (req.method === "POST" && previewMatch) {
+        const projectId = decodeURIComponent(previewMatch[1]!);
+        const body = await readJsonBody(req);
+        sendJson(
+          res,
+          200,
+          previewPipelineInsertion(engine, {
+            project_id: projectId,
+            pipeline_id: String(body.pipeline_id ?? ""),
+            stage_name: String(body.stage_name ?? ""),
+            assigned_agent: String(body.assigned_agent ?? "codex"),
+            instructions: String(body.instructions ?? ""),
+            lane_id: (body.lane_id as string | null) ?? null,
+          })
+        );
+        return;
+      }
+
+      const permsMatch = path.match(/^\/api\/projects\/([^/]+)\/permissions$/);
+      if (req.method === "GET" && permsMatch) {
+        const projectId = decodeURIComponent(permsMatch[1]!);
+        const agentId = url.searchParams.get("agent_id") ?? undefined;
+        const chatId = url.searchParams.get("chat_id") ?? undefined;
+        sendJson(res, 200, {
+          permissions: listPermissions(engine, projectId, { agent_id: agentId, external_chat_id: chatId }),
+        });
+        return;
+      }
+
+      const revokeAllMatch = path.match(/^\/api\/projects\/([^/]+)\/permissions\/revoke-all$/);
+      if (req.method === "POST" && revokeAllMatch) {
+        const projectId = decodeURIComponent(revokeAllMatch[1]!);
+        const body = await readJsonBody(req);
+        revokeAllPermissions(engine, {
+          project_id: projectId,
+          agent_id: (body.agent_id as string | null) ?? null,
+          external_chat_id: (body.external_chat_id as string | null) ?? null,
+        });
+        broadcastEvent("permissions.revoked_all", projectId);
+        sendJson(res, 200, { status: "revoked_all" });
         return;
       }
 

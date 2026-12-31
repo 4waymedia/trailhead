@@ -294,6 +294,64 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 3,
+    name: "pipelines_and_permission_grants",
+    sql: `
+      CREATE TABLE IF NOT EXISTS pipelines (
+        pipeline_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        original_prompt TEXT NOT NULL DEFAULT '',
+        active_step_id TEXT,
+        auto_advance INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'draft',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS pipeline_steps (
+        step_id TEXT PRIMARY KEY,
+        pipeline_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        stage_name TEXT NOT NULL,
+        order_index INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        assigned_agent TEXT NOT NULL,
+        lane_id TEXT,
+        task_id TEXT,
+        prompt_or_command TEXT NOT NULL,
+        verification_command TEXT,
+        depends_on_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'pending',
+        attempt_id TEXT,
+        test_run_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_pipeline_steps_order
+        ON pipeline_steps(pipeline_id, order_index);
+
+      CREATE TABLE IF NOT EXISTS permission_grants (
+        grant_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        session_id TEXT,
+        external_chat_id TEXT,
+        capability TEXT NOT NULL,
+        scope TEXT NOT NULL DEFAULT '*',
+        status TEXT NOT NULL DEFAULT 'active',
+        granted_at TEXT NOT NULL,
+        expires_at TEXT,
+        revoked_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_permission_grants_lookup
+        ON permission_grants(project_id, agent_id, external_chat_id, status);
+    `,
+  },
 ];
 
 export function runTransaction<T>(db: DatabaseSync, fn: () => T): T {
