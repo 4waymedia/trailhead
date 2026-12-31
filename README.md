@@ -84,9 +84,9 @@ trailhead/
 | **4 — Coordination & Git** | Git worktree integration, directed dependencies & acceptance verification | Complete |
 | **5 — Reporting & Exports** | Effort-weighted metrics, managed `CLAUDE.md` / `.agents/` compiler & checkpoints | Complete |
 | **6 — Trailhead Desktop** | Tauri 2 + Rust control center, timeline, lane tree & live agent monitors | Complete |
-| **7 — Cloud Sync** | Multi-device immutable JSONL segment replication & conflict UI | Next |
-| **8 — Publishing** | Sanitized read-only bundles & CDN/S3 integration | Planned |
-| **9 — Intelligence** | Optional embeddings (`sqlite-vec`), local models & semantic compression | Planned |
+| **7 — Cloud Sync** | Multi-device immutable JSONL segment replication & conflict UI | Complete |
+| **8 — Publishing** | Sanitized read-only bundles & CDN/S3 integration | Complete |
+| **9 — Intelligence** | Optional embeddings (`sqlite-vec`), local models & semantic compression | Next (Optional) |
 
 ---
 

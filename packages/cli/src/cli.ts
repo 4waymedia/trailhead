@@ -4,7 +4,10 @@ import {
   compileWorkContext,
   createCheckpoint,
   exportAiFiles,
+  exportSyncSegments,
   generateReport,
+  importSyncSegments,
+  publishStaticBundle,
   type ContextProfile,
   type ReportType,
 } from "@trailhead/core";
@@ -37,9 +40,12 @@ function main() {
         "  context --project <id> [--task <id>] [--profile <p>] [--budget <n>]",
         "  search     --project <id> --query <text>",
         "  report     --project <id> [--type executive_summary|standup|scope_expansion|failure_analysis|direction_history]",
-        "  export     --project <id> [--dir <path>]",
-        "  checkpoint --project <id> --name <name>",
-        "  verify     --project <id> [--db <path>]",
+        "  export       --project <id> [--dir <path>]",
+        "  checkpoint   --project <id> --name <name>",
+        "  sync-export  --project <id> --dir <syncDir>",
+        "  sync-import  --project <id> --dir <syncDir>",
+        "  publish      --project <id> --dir <outDir>",
+        "  verify       --project <id> [--db <path>]",
       ].join("\n")
     );
     return;
@@ -98,6 +104,12 @@ function main() {
         return;
       }
       console.log(JSON.stringify(createCheckpoint(engine, { project_id: projectId, name: flags.name }), null, 2));
+    } else if (command === "sync-export") {
+      console.log(JSON.stringify(exportSyncSegments(engine, flags.dir ?? "./sync"), null, 2));
+    } else if (command === "sync-import") {
+      console.log(JSON.stringify(importSyncSegments(engine, flags.dir ?? "./sync"), null, 2));
+    } else if (command === "publish") {
+      console.log(JSON.stringify(publishStaticBundle(engine, projectId, flags.dir ?? "./dist-bundle"), null, 2));
     } else if (command === "verify") {
       console.log(
         JSON.stringify(
