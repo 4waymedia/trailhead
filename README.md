@@ -98,4 +98,4 @@ pnpm typecheck
 pnpm test
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete technical specification.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete technical specification and [docs/ROADMAP.md](docs/ROADMAP.md) for the detailed phase checklist and live status.
