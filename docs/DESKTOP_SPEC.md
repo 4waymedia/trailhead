@@ -1,94 +1,92 @@
-# Trailhead Desktop Control Center — UI/UX & Architecture Specification
+# Trailhead Desktop Control Center — UI/UX & Architecture Specification (v2)
 
-> **Purpose:** A self-contained specification for `apps/desktop` (Tauri 2 + Rust + React + Tailwind CSS) intended for review by **Claude** (or other AI reviewers) before modularizing `src/App.tsx` and implementing full interactive workflows across all views.
-
----
-
-## 1. Architectural Boundaries
-
-1. **Thin GUI Rule:** `apps/desktop` contains **zero** domain/business logic. All validation, event journaling, SQLite projections, and file exports happen in `@trailhead/core` via `@trailhead/server` (`127.0.0.1:4318` HTTP + SSE).
-2. **Self-Contained Runtime:**
-   - Tauri 2 (`src-tauri/src/lib.rs`) bundles `resources/server.mjs` and `resources/mcp.mjs`.
-   - On launch, Rust checks `127.0.0.1:4318`; if closed, it spawns `node resources/server.mjs` with `TRAILHEAD_DB=<app_data_dir>/trailhead.db` and terminates the child on `RunEvent::Exit`.
-3. **Resilience & Feedback:**
-   - Every mutation (`POST`/`PATCH`) must handle network failures, non-2xx responses, and loading states explicitly in the UI (never fail silently).
-   - If the Core API is unreachable in Live mode, display a persistent **API Offline** banner with a **Retry** button and a quick switch to **Demo** mode.
+> **Purpose:** Hardened specification for `apps/desktop` (Tauri 2 + Rust + React + Tailwind CSS), incorporating runtime contracts (server identity handshake, per-install auth token, `fetch` SSE, unified `TrailheadApi`), Task Drawer vs. Modal UX, and a 5-step modularization plan.
 
 ---
 
-## 2. Target Modular Frontend Structure (`apps/desktop/src/`)
+## 1. Runtime Contracts (Settled Before Splitting `App.tsx`)
 
-Refactoring the current single-file `App.tsx` into:
+1. **Server Identity & Port (`47418`, not `4318`):**
+   - Port `4318` collides with standard OTLP/HTTP collectors. Default Core API port is **`127.0.0.1:47418`**.
+   - `GET /api/health` returns:
+     ```ts
+     { app: "trailhead", apiVersion: 1, instanceId: string, dbId: string }
+     ```
+   - Rust attaches only if `app === "trailhead" && apiVersion === 1`, and only terminates a server process it spawned (or uses idle-timeout exit if MCP agents are kept alive).
+2. **Per-Install Auth Token & `fetch` SSE:**
+   - Generate a **per-install** token stored in `<app_data_dir>/auth.token` (user-only permissions). A per-launch token would break MCP configs copied from Settings.
+   - Server, `mcp.mjs`, and UI (via `invoke("get_api_config")`) share this token.
+   - Use **`fetch` streaming for SSE** (native `EventSource` cannot send `Authorization: Bearer <token>` headers).
+   - Validate `Host` and `Origin` headers on the server (allowing Tauri and local dev origins only).
+3. **Startup Race & Connection State:**
+   - Connection states: `"starting" | "live" | "offline" | "demo"`.
+   - On launch/Begin, show `"Starting Core Engine…"` with retry backoff (`100 / 200 / 400 / 800 ms`, timing out to `"offline"` after ~8s; if the child process exits early, go straight to `"offline"` with stderr).
+   - `Begin` while offline stays on the startup/offline view until Core responds, then opens Bootstrap if 0 projects exist.
+4. **Unified `TrailheadApi` Interface (`LiveApi` & `DemoApi`):**
+   - Both Demo and Live modes implement the same `TrailheadApi` contract.
+   - Creates send an `idempotency_key`; updates send `expected_revision` to prevent silent overwrites across multiple agents.
+   - Demo mutations stay in memory under a persistent `"Demo data"` badge.
+5. **Persistence Split:**
+   - `selectedProjectId` lives in `localStorage` (UI convenience).
+   - `ownerName` and `ownerRole` persist in Core/SQLite (domain attribution for rules, handoffs, and conflict resolutions).
+6. **Self-Contained Runtime Note:**
+   - `@trailhead/core` uses Node 24's built-in `node:sqlite` (zero native `.node` addons), so `server.mjs` and `mcp.mjs` bundle cleanly as ESM. Long-term packaging can bundle a pinned Node 24 binary as a Tauri sidecar so users don't need Node pre-installed.
+
+---
+
+## 2. Modular Frontend Structure (`apps/desktop/src/`)
 
 ```text
 apps/desktop/src/
-├── types.ts                  # Shared UI DTOs & NavSection union
+├── types.ts                  # UI-only types (DTOs imported from @trailhead/core)
 ├── api/
-│   └── client.ts             # Typed HTTP client + SSE subscription + Tauri invoke() bridge
+│   ├── client.ts             # TrailheadApi interface + LiveApi (fetch + fetch-SSE)
+│   └── demoClient.ts         # DemoApi implementing TrailheadApi in-memory
 ├── data/
 │   ├── demoData.ts           # GPS Rally sample payload
-│   └── tourSteps.ts          # 9-step guided Demo walkthrough definitions
+│   └── tourSteps.ts          # 9-step guided Demo walkthrough
 ├── components/
-│   ├── StartScreen.tsx       # Initial Demo vs. Begin landing screen
+│   ├── StartScreen.tsx       # Demo vs. Begin landing screen
 │   ├── Sidebar.tsx           # Project selector, Bootstrap button, nav groups, Settings & Owner
-│   ├── TopBar.tsx            # Breadcrumb, Demo/Live toggle, Ctrl+K search, Handoff & + New task
-│   ├── DemoTourBanner.tsx    # Interactive Previous / Next / Finish / Skip walkthrough
+│   ├── TopBar.tsx            # Breadcrumb, Demo/Live/Starting/Offline badge, search, Handoff, + New task
+│   ├── DemoTourBanner.tsx    # Previous / Next / Finish / Skip walkthrough
+│   ├── TaskDetailDrawer.tsx  # Right slide-over drawer (taskId in nav state)
 │   └── modals/
 │       ├── BootstrapModal.tsx
 │       ├── NewTaskModal.tsx
-│       ├── HandoffModal.tsx
+│       ├── CreateLaneModal.tsx
+│       ├── PromoteMemoryModal.tsx
+│       ├── ResolveConflictModal.tsx
 │       ├── SwitchRuleModal.tsx
-│       └── NewCheckpointModal.tsx
+│       ├── NewCheckpointModal.tsx
+│       └── HandoffModal.tsx
 └── views/
     ├── OverviewView.tsx      # Build Plan banner, 4 KPIs, Work lanes, Active agents, Needs attention, Activity
-    ├── TasksView.tsx         # Filterable table + status/verification actions + acceptance criteria drawer
-    ├── LanesView.tsx         # Lane/sub-lane tree + "Start Bot" / "Promote Sub-lane" actions
-    ├── AgentsView.tsx        # Active AgentSessions, WorkClaim locks, heartbeats & Handoff trigger
-    ├── MemoryView.tsx        # FTS5 search, authority badges, Promote & Supersede actions
-    ├── RulesView.tsx         # Active rule, Open Conflicts resolver, Switch Rule trigger
-    ├── TimelineView.tsx      # Rule version history + event journal stream
-    ├── CheckpointsView.tsx   # Create checkpoint + compare two checkpoints diff view
-    ├── ReportsView.tsx       # Generate & copy/export all 5 deterministic Markdown reports
-    └── SettingsView.tsx      # Owner profile, Core API status, installed mcp.mjs path & mcp.json copy
+    ├── TasksView.tsx         # Filterable table + opens TaskDetailDrawer
+    ├── LanesView.tsx         # Lane/sub-lane tree + Create Lane + Bot dispatch
+    ├── AgentsView.tsx        # Active AgentSessions, WorkClaims, Handoff
+    ├── MemoryView.tsx        # Paginated FTS5 search, authority badges, Promote & Supersede
+    ├── RulesView.tsx         # Active rule, rule history & diffs, Open Conflicts resolver ("Create first rule" when empty)
+    ├── TimelineView.tsx      # Paginated project event journal
+    ├── CheckpointsView.tsx   # Create & compare checkpoints
+    ├── ReportsView.tsx       # 5 deterministic Markdown reports + copy/export
+    └── SettingsView.tsx      # Owner profile (persisted to Core), Core API config, installed mcp.mjs & mcp.json
 ```
 
 ---
 
-## 3. Screen & Interaction Matrix
+## 3. Tauri 2 Rust IPC & Plugins
 
-| Screen / Modal | Data Source | Required Interactive Actions | Empty / Error States |
-| :--- | :--- | :--- | :--- |
-| **Start Screen** | Local state + `/api/projects` | **Demo** (loads GPS Rally + 9-step tour); **Begin** (switches to Live API or opens Bootstrap if 0 projects) | If API offline on Begin, opens Bootstrap with offline warning |
-| **Overview** | `/api/projects/:id/overview` | Click lane/task/agent to drill down; **Handoff**; **+ New task** | If 0 tasks, show "Create first task" CTA |
-| **Tasks** | `overview.tasks` | Filter by `task_type`, `scope_origin`, `status`, `verification`; inline status/verification update | Empty search/filter state |
-| **Lanes** | `overview.lanes` | Create lane / sub-lane; view lane progress; dispatch **Trailhead Bot** | "No lanes yet — create a lane" |
-| **Agents** | `overview.active_sessions` | View heartbeats & active `WorkClaim`s; release stale claim; trigger **Handoff** | "No active agent sessions" |
-| **Memory** | `overview.memories` | FTS5 search; promote new memory; supersede outdated memory; private toggle | "No matching memories" |
-| **Rules** | `overview.rules` + `open_conflicts` | **Switch Rule** (with `change_reason`); **Resolve** open conflicts | "No active rule — switch to v1" |
-| **Timeline** | `overview.rules` + `recent_events` | Filter events by type/agent; inspect rule diffs | "No events recorded yet" |
-| **Checkpoints** | `overview.checkpoints` | **Create Checkpoint**; select 2 checkpoints to **Compare** | "Save first checkpoint" |
-| **Reports** | `/api/projects/:id/reports/:type` | Switch between 5 report types; copy Markdown; export AI files | Error banner if generation fails |
-| **Settings** | Local state + Tauri `invoke` | Edit Owner Name/Role; view Core API health; copy installed `mcp.mjs` `mcp.json` | Show fallback path if not in Tauri |
+- **Implemented:** `get_app_info`, `get_server_status`, `get_installed_mcp_path`
+- **Next:** `get_api_config` (port, token, db path), plus official Tauri plugins (`dialog`, `clipboard`, `opener`) instead of custom IPC where possible.
+- **Bots:** Rust supervises child processes; `@trailhead/core` owns `AgentSession`, `WorkClaim`, and stale-claim rules.
 
 ---
 
-## 4. Tauri 2 Rust IPC Commands (`src-tauri/src/lib.rs`)
+## 4. Implementation Order
 
-- **Implemented:**
-  - `get_app_info() -> &'static str`
-  - `get_server_status() -> "running" | "starting" | "stopped"`
-  - `get_installed_mcp_path() -> Option<String>` (returns bundled `resources/mcp.mjs` path)
-- **Planned (Phase 6+):**
-  - `pick_folder() -> Option<String>` (native OS folder dialog for Bootstrap & Export)
-  - `copy_to_clipboard(text)` / `open_in_explorer(path)`
-  - `bot_start_lane(project_id, lane_id)` / `bot_stop(session_id)` (Rust process supervisor)
-
----
-
-## 5. Open Questions for Review (Claude)
-
-1. **Modal vs. Drawer UX:** Should task details (acceptance criteria, `Attempt` history, and linked commits) open in a right-hand slide-over drawer instead of a modal so users can keep scanning the task list?
-2. **Offline / Sidecar Startup Race:** When Tauri spawns `server.mjs` on launch, `App.tsx` may poll `127.0.0.1:4318` for ~200–500ms before Node finishes listening. Should `App.tsx` show a brief `"Starting Core Engine..."` state with automatic retry backoff before showing `"API Offline"`?
-3. **Navigation Simplification:** Are 10 sidebar items (`Overview`, `Tasks`, `Lanes`, `Agents`, `Memory`, `Rules`, `Timeline`, `Checkpoints`, `Reports`, `Settings`) the right granularity, or should `Rules` + `Timeline` be tabs inside a single **Rules & Timeline** view?
-4. **Live Project Selection Persistence:** Should `selectedProjectId` and `ownerName` persist in `localStorage` (or SQLite settings) across app restarts?
-5. **Security / Auth Token:** Right now `@trailhead/server` binds to `127.0.0.1:4318` without an auth token by default; should Tauri generate a per-launch `TRAILHEAD_AUTH_TOKEN` and pass it to both `server.mjs` and the frontend via `invoke("get_api_config")`?
+1. **Pure Extraction (no behavior change):** `types.ts`, `demoData.ts`, `Sidebar`, `TopBar`, and view files.
+2. **Connection Layer:** `/api/health` handshake on port `47418`, `starting | live | offline | demo` state machine, and `TrailheadApi`.
+3. **Tasks End-to-End:** `TaskDetailDrawer`, `expected_revision` updates, explicit error banners, and `fetch`-SSE refresh.
+4. **Per-Install Auth Token:** Across `@trailhead/server`, `apps/desktop`, and `mcp.mjs` (`Host`/`Origin` checks + `auth.token`).
+5. **Remaining Views:** `Lanes` & `Agents`, `Memory` & `Rules` (with paginated endpoints), `Checkpoints` & `Reports`, and `Trailhead Bot` controls last.
