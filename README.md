@@ -19,7 +19,8 @@ Trailhead gives **Claude, Codex, Antigravity, CLI agents, and local models** a s
 ## Preview
 
 <!-- Add screenshots of the Trailhead desktop UI here -->
-> *Screenshots coming soon.*
+<img width="1454" height="1185" alt="Screenshot 2026-12-31 083250" src="https://github.com/user-attachments/assets/ea359108-8bca-4c8d-b83d-ac8b19aa08c9" />
+
 
 ---
 
