@@ -4,7 +4,7 @@
 
 Trailhead gives **Claude, Codex, Antigravity, CLI agents, and local models** a shared, verifiable understanding of your project—without context lock-in, repeated failed approaches, or file-edit collisions.
 
-> **Footprint:** Source `~0.03 MB` · Git `.git` `0.33 MB` · Desktop UI bundle `0.26 MB` (`~83 kB` gzipped) · Tauri 2 installer `~3 MB`
+> **Footprint:** Source `~0.03 MB` · Git `.git` `0.33 MB` · Desktop UI bundle `0.26 MB` (`~83 kB` gzipped) · Windows Installers: `1.86 MiB` (`.exe`) / `2.74 MiB` (`.msi`)
 
 ---
 
