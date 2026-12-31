@@ -1,7 +1,7 @@
 # Trailhead — Roadmap & Live Status
 
 > **Last updated:** 2026-12-31
-> **Current Milestone:** Phase 5 Complete (in PR `phase-5/reporting-exports-checkpoints`) → Next: **Phase 6 (Trailhead Desktop Control Center)**
+> **Current Milestone:** Phase 6 Complete (in PR `phase-6/desktop-control-center`) → Next: **Phase 7 (Multi-Device Cloud Sync)**
 > **Suite:** **Trailhead** (`apps/desktop`) · **Trailhead MCP** (`packages/mcp`) · **Trailhead Bot** (`packages/bot`)
 
 ---
@@ -16,8 +16,8 @@
 | **3** | Engineering Memory & Compaction | Trailhead MCP | **Done** (`phase-3-4/memory-git-coordination`) | `phase3_4.spec.ts` |
 | **4** | Coordination, Git & Verification | Trailhead MCP + Bot | **Done** (`phase-3-4/memory-git-coordination`) | `phase3_4.spec.ts` + `bot.spec.ts` |
 | **5** | Reporting, Exports & Checkpoints | Trailhead MCP + Core | **Done** (`phase-5/reporting-exports-checkpoints`) | `phase5.spec.ts` (3/3) |
-| **6** | Trailhead Desktop Control Center | Trailhead (`apps/desktop`) | **Next** | — |
-| **7** | Multi-Device Cloud Sync | Core + Desktop | Planned | — |
+| **6** | Trailhead Desktop Control Center | Trailhead (`apps/desktop`) | **Done** (`phase-6/desktop-control-center`) | `server.spec.ts` + `vite build` |
+| **7** | Multi-Device Cloud Sync | Core + Desktop | **Next** | — |
 | **8** | Sanitized Publishing & CDN | Core + CLI | Planned | — |
 | **9** | Optional Intelligence & Embeddings | Core / Sidecar | Planned | — |
 
