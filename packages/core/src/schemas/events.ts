@@ -293,6 +293,104 @@ export const CheckpointCreatedEventSchema = EventEnvelopeBaseSchema.extend({
   payload: CheckpointSchema.omit({ project_id: true, created_at: true }),
 });
 
+export const PipelineStepKindSchema = z.enum([
+  "phase",
+  "step",
+  "ooda_observe",
+  "ooda_orient",
+  "ooda_decide",
+  "ooda_act",
+  "validation",
+  "shell_check",
+  "human_gate",
+]);
+
+export const PipelineStepStatusSchema = z.enum([
+  "pending",
+  "ready",
+  "running",
+  "passed",
+  "failed",
+  "paused",
+  "skipped",
+]);
+
+export const PipelineCreatedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("pipeline.created"),
+  payload: z.object({
+    pipeline_id: z.string().min(1),
+    name: z.string().min(1),
+    original_prompt: z.string().default(""),
+    auto_advance: z.boolean().default(true),
+  }),
+});
+
+export const PipelineStepAddedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("pipeline.step_added"),
+  payload: z.object({
+    step_id: z.string().min(1),
+    pipeline_id: z.string().min(1),
+    stage_name: z.string().min(1),
+    order_index: z.number().int().nonnegative(),
+    kind: PipelineStepKindSchema,
+    title: z.string().min(1),
+    assigned_agent: z.string().min(1),
+    lane_id: z.string().nullable().default(null),
+    task_id: z.string().nullable().default(null),
+    prompt_or_command: z.string().min(1),
+    verification_command: z.string().nullable().default(null),
+    depends_on_step_ids: z.array(z.string()).default([]),
+  }),
+});
+
+export const PipelineStepsReorderedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("pipeline.steps_reordered"),
+  payload: z.object({
+    pipeline_id: z.string().min(1),
+    ordered_step_ids: z.array(z.string().min(1)),
+  }),
+});
+
+export const PipelineStepUpdatedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("pipeline.step_updated"),
+  payload: z.object({
+    pipeline_id: z.string().min(1),
+    step_id: z.string().min(1),
+    status: PipelineStepStatusSchema.optional(),
+    assigned_agent: z.string().min(1).optional(),
+    attempt_id: z.string().nullable().optional(),
+    test_run_id: z.string().nullable().optional(),
+  }),
+});
+
+export const PermissionGrantedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("permission.granted"),
+  payload: z.object({
+    grant_id: z.string().min(1),
+    agent_id: z.string().min(1),
+    session_id: z.string().nullable().default(null),
+    external_chat_id: z.string().nullable().default(null),
+    capability: z.string().min(1),
+    scope: z.string().default("*"),
+    expires_at: z.string().datetime().nullable().default(null),
+  }),
+});
+
+export const PermissionRevokedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("permission.revoked"),
+  payload: z.object({
+    grant_id: z.string().min(1),
+  }),
+});
+
+export const PermissionsRevokedAllEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("permissions.revoked_all"),
+  payload: z.object({
+    agent_id: z.string().nullable().default(null),
+    external_chat_id: z.string().nullable().default(null),
+  }),
+});
+
 export const TrailheadEventSchema = z.discriminatedUnion("type", [
   ProjectCreatedEventSchema,
   ProjectUpdatedEventSchema,
@@ -320,6 +418,13 @@ export const TrailheadEventSchema = z.discriminatedUnion("type", [
   MemorySupersededEventSchema,
   DirectionShiftRecordedEventSchema,
   CheckpointCreatedEventSchema,
+  PipelineCreatedEventSchema,
+  PipelineStepAddedEventSchema,
+  PipelineStepsReorderedEventSchema,
+  PipelineStepUpdatedEventSchema,
+  PermissionGrantedEventSchema,
+  PermissionRevokedEventSchema,
+  PermissionsRevokedAllEventSchema,
 ]);
 
 export type TrailheadEvent = z.infer<typeof TrailheadEventSchema>;

@@ -7,6 +7,8 @@ import {
   DiscoverySourceSchema,
   MemoryAuthoritySchema,
   MemoryKindSchema,
+  PipelineStepKindSchema,
+  PipelineStepStatusSchema,
   PrioritySchema,
   RunningContextSchema,
   ScopeOriginSchema,
@@ -14,13 +16,22 @@ import {
   TaskTypeSchema,
   TrailheadEngine,
   VerificationStatusSchema,
+  addPipelineStep,
   compactRunningContext,
   compareCheckpoints,
   compileWorkContext,
   createCheckpoint,
+  createPipeline,
   detectUntrackedWork,
   exportAiFiles,
   generateReport,
+  getPipelineWithSteps,
+  grantPermission,
+  listPermissions,
+  previewPipelineInsertion,
+  reorderPipelineSteps,
+  revokeAllPermissions,
+  revokePermission,
 } from "@trailhead/core";
 import { z } from "zod";
 
@@ -778,6 +789,195 @@ export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
         open_conflicts: engine.getOpenConflicts(project_id),
       });
     }
+  );
+
+  // --- Draggable Multi-Agent OODA Pipelines ---
+
+  server.tool(
+    "create_pipeline",
+    "Create a structured, draggable build pipeline from an original prompt or goal.",
+    {
+      project_id: z.string().min(1),
+      pipeline_id: z.string().optional(),
+      name: z.string().min(1),
+      original_prompt: z.string().default(""),
+      auto_advance: z.boolean().default(true),
+    },
+    async (args) => {
+      const pipeline_id = createPipeline(engine, args);
+      return jsonResult({ pipeline_id });
+    }
+  );
+
+  server.tool(
+    "add_pipeline_step",
+    "Add a stage/step/OODA loop/check/human_gate to a pipeline, delegated to a specific agent.",
+    {
+      project_id: z.string().min(1),
+      pipeline_id: z.string().min(1),
+      step_id: z.string().optional(),
+      stage_name: z.string().min(1),
+      order_index: z.number().int().nonnegative().optional(),
+      kind: PipelineStepKindSchema,
+      title: z.string().min(1),
+      assigned_agent: z.string().min(1),
+      lane_id: z.string().nullable().optional(),
+      task_id: z.string().nullable().optional(),
+      prompt_or_command: z.string().min(1),
+      verification_command: z.string().nullable().optional(),
+      depends_on_step_ids: z.array(z.string()).default([]),
+    },
+    async (args) => {
+      const step_id = addPipelineStep(engine, args);
+      return jsonResult({ step_id });
+    }
+  );
+
+  server.tool(
+    "preview_pipeline_insertion",
+    "Resolve project, stage, lane/code context, and active WorkClaim conflicts before inserting a subtask.",
+    {
+      project_id: z.string().min(1),
+      pipeline_id: z.string().min(1),
+      stage_name: z.string().min(1),
+      assigned_agent: z.string().min(1),
+      instructions: z.string().min(1),
+      lane_id: z.string().nullable().optional(),
+    },
+    async (args) => {
+      return jsonResult(previewPipelineInsertion(engine, args));
+    }
+  );
+
+  server.tool(
+    "reorder_pipeline_steps",
+    "Reorder pipeline steps after drag-and-drop in the Build timeline.",
+    {
+      project_id: z.string().min(1),
+      pipeline_id: z.string().min(1),
+      ordered_step_ids: z.array(z.string().min(1)),
+    },
+    async ({ project_id, pipeline_id, ordered_step_ids }) => {
+      reorderPipelineSteps(engine, project_id, pipeline_id, ordered_step_ids);
+      return jsonResult(getPipelineWithSteps(engine, pipeline_id));
+    }
+  );
+
+  server.tool(
+    "advance_pipeline_step",
+    "Update a pipeline step's status, assigned agent, or linked attempt/test run.",
+    {
+      project_id: z.string().min(1),
+      pipeline_id: z.string().min(1),
+      step_id: z.string().min(1),
+      status: PipelineStepStatusSchema.optional(),
+      assigned_agent: z.string().min(1).optional(),
+      attempt_id: z.string().nullable().optional(),
+      test_run_id: z.string().nullable().optional(),
+    },
+    async (args) => {
+      engine.emitEvent({
+        type: "pipeline.step_updated",
+        project_id: args.project_id,
+        entity_id: args.step_id,
+        base_revision: null,
+        causal_parents: [],
+        command_id: randomUUID(),
+        payload: {
+          pipeline_id: args.pipeline_id,
+          step_id: args.step_id,
+          status: args.status,
+          assigned_agent: args.assigned_agent,
+          attempt_id: args.attempt_id,
+          test_run_id: args.test_run_id,
+        },
+      });
+      return jsonResult(getPipelineWithSteps(engine, args.pipeline_id));
+    }
+  );
+
+  // --- Agent Permission Ledger & Instant Revocation ---
+
+  server.tool(
+    "grant_permission",
+    "Record an auditable permission grant to an AI agent from a specific chat/session.",
+    {
+      project_id: z.string().min(1),
+      agent_id: z.string().min(1),
+      session_id: z.string().nullable().optional(),
+      external_chat_id: z.string().nullable().optional(),
+      capability: z.string().min(1),
+      scope: z.string().default("*"),
+      expires_at: z.string().datetime().nullable().optional(),
+    },
+    async (args) => {
+      const grant_id = grantPermission(engine, args);
+      return jsonResult({ grant_id });
+    }
+  );
+
+  server.tool(
+    "list_permissions",
+    "List permissions granted in a project, optionally filtered by chat ID or agent ID.",
+    {
+      project_id: z.string().min(1),
+      agent_id: z.string().optional(),
+      external_chat_id: z.string().optional(),
+      active_only: z.boolean().default(false),
+    },
+    async ({ project_id, agent_id, external_chat_id, active_only }) => {
+      return jsonResult(listPermissions(engine, project_id, { agent_id, external_chat_id, active_only }));
+    }
+  );
+
+  server.tool(
+    "revoke_permission",
+    "Revoke a single permission grant by grant_id.",
+    { project_id: z.string().min(1), grant_id: z.string().min(1) },
+    async ({ project_id, grant_id }) => {
+      revokePermission(engine, project_id, grant_id);
+      return jsonResult({ grant_id, status: "revoked" });
+    }
+  );
+
+  server.tool(
+    "revoke_all_permissions",
+    "Instantly revoke all active permissions for a chat, an agent, or the entire project.",
+    {
+      project_id: z.string().min(1),
+      agent_id: z.string().nullable().optional(),
+      external_chat_id: z.string().nullable().optional(),
+    },
+    async (args) => {
+      revokeAllPermissions(engine, args);
+      return jsonResult({ status: "revoked_all", ...args });
+    }
+  );
+
+  server.prompt(
+    "plan_build_pipeline",
+    "Instructions for decomposing a one-shot prompt into a structured Trailhead pipeline.",
+    { project_id: z.string().min(1), goal: z.string().min(1) },
+    async ({ project_id, goal }) => ({
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: [
+              `Decompose the goal for project "${project_id}" into a structured Trailhead pipeline using create_pipeline and add_pipeline_step:`,
+              `Goal: ${goal}`,
+              "",
+              "Best practices:",
+              "1. Group work into focused stages (3–6 steps per stage).",
+              "2. Pair AI implementation steps (kind: 'step' or 'ooda_act') with deterministic checks (kind: 'shell_check' or 'validation') and 'human_gate' where risk is high.",
+              "3. Assign lane_id and depends_on_step_ids so parallel agents (claude, codex, qwen) do not collide on files.",
+              "4. Call get_work_context or preview_pipeline_insertion before modifying existing stages.",
+            ].join("\n"),
+          },
+        },
+      ],
+    })
   );
 
   server.resource(
