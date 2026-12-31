@@ -1,0 +1,21 @@
+{
+  "name": "trailhead",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Portable AI Development Operating System (Core Engine, MCP Server, CLI, Tauri 2 GUI)",
+  "type": "module",
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "better-sqlite3",
+      "esbuild"
+    ]
+  }
+}

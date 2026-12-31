@@ -1,0 +1,267 @@
+import { z } from "zod";
+import {
+  AcceptanceCriterionSchema,
+  ArtifactSchema,
+  AttemptSchema,
+  BuildPlanSchema,
+  CheckpointSchema,
+  ClaimPolicySchema,
+  DiscoverySourceSchema,
+  LaneSchema,
+  LifecycleStatusSchema,
+  MemoryAuthoritySchema,
+  MemoryKindSchema,
+  PrioritySchema,
+  RunningContextSchema,
+  ScopeOriginSchema,
+  TaskStatusSchema,
+  TaskTypeSchema,
+  VerificationStatusSchema,
+  WorkClaimSchema,
+} from "./entities.js";
+
+export const EventEnvelopeBaseSchema = z.object({
+  id: z.string().uuid(),
+  schema_version: z.literal(1),
+  project_id: z.string().min(1),
+  device_id: z.string().min(1),
+  seq: z.number().int().positive(),
+  logical_clock: z.number().int().positive(),
+  wall_time: z.string().datetime(),
+  agent_id: z.string().optional(),
+  entity_id: z.string().min(1),
+  base_revision: z.string().nullable().default(null),
+  causal_parents: z.array(z.string()).default([]),
+  command_id: z.string().min(1),
+  correlation_id: z.string().optional(),
+  causation_id: z.string().optional(),
+  prev_event_hash: z.string().optional(),
+});
+
+export const ProjectCreatedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("project.created"),
+  payload: z.object({
+    name: z.string().min(1),
+    description: z.string(),
+    architecture: z.string().default(""),
+    claim_policy: ClaimPolicySchema.default("advisory"),
+    tags: z.array(z.string()).default([]),
+  }),
+});
+
+export const ProjectUpdatedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("project.updated"),
+  payload: z.object({
+    name: z.string().min(1).optional(),
+    description: z.string().optional(),
+    architecture: z.string().optional(),
+    claim_policy: ClaimPolicySchema.optional(),
+    tags: z.array(z.string()).optional(),
+  }),
+});
+
+export const EntityArchivedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("entity.archived"),
+  payload: z.object({
+    entity_type: z.enum(["project", "build_plan", "lane", "task"]),
+    target_status: LifecycleStatusSchema,
+    reason: z.string().min(1),
+  }),
+});
+
+export const RuleSwitchedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("rule.switched"),
+  payload: z.object({
+    rule_id: z.string().min(1),
+    version: z.number().int().positive(),
+    content: z.string().min(1),
+    change_reason: z.string().min(1),
+    supersedes_id: z.string().nullable().default(null),
+  }),
+});
+
+export const BuildPlanCreatedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("build_plan.created"),
+  payload: BuildPlanSchema.omit({ project_id: true, created_at: true }),
+});
+
+export const LaneCreatedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("lane.created"),
+  payload: LaneSchema.omit({ project_id: true, created_at: true }),
+});
+
+export const LanePromotedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("lane.promoted"),
+  payload: z.object({
+    source_lane_id: z.string().min(1),
+    target_lane_id: z.string().nullable(),
+    promoted_memory_ids: z.array(z.string()).default([]),
+    promoted_task_ids: z.array(z.string()).default([]),
+    note: z.string().default(""),
+  }),
+});
+
+export const TaskCreatedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("task.created"),
+  payload: z.object({
+    task_id: z.string().min(1),
+    lane_id: z.string().nullable().default(null),
+    build_plan_id: z.string().nullable().default(null),
+    title: z.string().min(1),
+    description: z.string().default(""),
+    task_type: TaskTypeSchema,
+    scope_origin: ScopeOriginSchema,
+    discovery_source: DiscoverySourceSchema.default("user"),
+    priority: PrioritySchema.default("P2"),
+    acceptance_criteria: z.array(AcceptanceCriterionSchema).default([]),
+    estimated_effort: z.number().nonnegative().nullable().default(null),
+  }),
+});
+
+export const TaskUpdatedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("task.updated"),
+  payload: z.object({
+    task_id: z.string().min(1),
+    lane_id: z.string().nullable().optional(),
+    build_plan_id: z.string().nullable().optional(),
+    title: z.string().min(1).optional(),
+    status: TaskStatusSchema.optional(),
+    verification: VerificationStatusSchema.optional(),
+    priority: PrioritySchema.optional(),
+    actual_effort: z.number().nonnegative().nullable().optional(),
+    acceptance_criteria: z.array(AcceptanceCriterionSchema).optional(),
+  }),
+});
+
+export const TaskDependencyAddedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("task.dependency_added"),
+  payload: z.object({
+    task_id: z.string().min(1),
+    depends_on_task_id: z.string().min(1),
+  }),
+});
+
+export const ArtifactAttachedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("artifact.attached"),
+  payload: ArtifactSchema.omit({ project_id: true, created_at: true }),
+});
+
+export const SessionStartedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("session.started"),
+  payload: z.object({
+    session_id: z.string().min(1),
+    agent_id: z.string().min(1),
+    provider: z.string().min(1),
+    model: z.string().min(1),
+    lane_id: z.string().nullable().default(null),
+    git_branch: z.string().nullable().default(null),
+  }),
+});
+
+export const SessionEndedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("session.ended"),
+  payload: z.object({
+    session_id: z.string().min(1),
+    status: z.enum(["paused", "ended", "crashed", "handed_off"]),
+  }),
+});
+
+export const ClaimAcquiredEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("claim.acquired"),
+  payload: WorkClaimSchema.omit({ project_id: true, status: true }),
+});
+
+export const ClaimReleasedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("claim.released"),
+  payload: z.object({
+    claim_id: z.string().min(1),
+    status: z.enum(["released", "expired"]),
+  }),
+});
+
+export const AttemptRecordedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("attempt.recorded"),
+  payload: AttemptSchema.omit({ project_id: true, created_at: true }),
+});
+
+export const ChatCompactedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("chat.compacted"),
+  payload: z.object({
+    chat_uuid: z.string().uuid(),
+    external_chat_id: z.string().min(1),
+    lane_id: z.string().nullable().default(null),
+    session_id: z.string().nullable().default(null),
+    running_context: RunningContextSchema,
+    before_bytes: z.number().int().nonnegative(),
+    after_bytes: z.number().int().nonnegative(),
+    reason: z.string().min(1),
+  }),
+});
+
+export const MemoryPromotedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("memory.promoted"),
+  payload: z.object({
+    memory_id: z.string().min(1),
+    lane_id: z.string().nullable().default(null),
+    kind: MemoryKindSchema,
+    content: z.string().min(1),
+    authority: MemoryAuthoritySchema,
+    verification_status: z.enum(["unverified", "confirmed", "disputed"]).default("unverified"),
+    source_type: z.enum(["explicit_instruction", "test_run", "inspection", "compaction", "handoff"]),
+    source_session_id: z.string().nullable().default(null),
+    evidence_ids: z.array(z.string()).default([]),
+    applies_to: z.array(z.string()).default([]),
+    tags: z.array(z.string()).default([]),
+    is_private: z.boolean().default(false),
+  }),
+});
+
+export const MemorySupersededEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("memory.superseded"),
+  payload: z.object({
+    memory_id: z.string().min(1),
+    superseded_by: z.string().min(1),
+  }),
+});
+
+export const DirectionShiftRecordedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("direction_shift.recorded"),
+  payload: z.object({
+    memory_id: z.string().min(1),
+    summary: z.string().min(1),
+    reason: z.string().min(1),
+    authority: MemoryAuthoritySchema.default("user_mandate"),
+  }),
+});
+
+export const CheckpointCreatedEventSchema = EventEnvelopeBaseSchema.extend({
+  type: z.literal("checkpoint.created"),
+  payload: CheckpointSchema.omit({ project_id: true, created_at: true }),
+});
+
+export const TrailheadEventSchema = z.discriminatedUnion("type", [
+  ProjectCreatedEventSchema,
+  ProjectUpdatedEventSchema,
+  EntityArchivedEventSchema,
+  RuleSwitchedEventSchema,
+  BuildPlanCreatedEventSchema,
+  LaneCreatedEventSchema,
+  LanePromotedEventSchema,
+  TaskCreatedEventSchema,
+  TaskUpdatedEventSchema,
+  TaskDependencyAddedEventSchema,
+  ArtifactAttachedEventSchema,
+  SessionStartedEventSchema,
+  SessionEndedEventSchema,
+  ClaimAcquiredEventSchema,
+  ClaimReleasedEventSchema,
+  AttemptRecordedEventSchema,
+  ChatCompactedEventSchema,
+  MemoryPromotedEventSchema,
+  MemorySupersededEventSchema,
+  DirectionShiftRecordedEventSchema,
+  CheckpointCreatedEventSchema,
+]);
+
+export type TrailheadEvent = z.infer<typeof TrailheadEventSchema>;
+export type TrailheadEventType = TrailheadEvent["type"];
