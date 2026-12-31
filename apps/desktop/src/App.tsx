@@ -35,7 +35,7 @@ type NavSection =
   | "reports"
   | "settings";
 
-const API_BASE = "http://127.0.0.1:4318";
+const API_BASE = "http://127.0.0.1:47418";
 
 const DEMO_TOUR_STEPS: Array<{ id: NavSection; title: string; description: string }> = [
   {

@@ -12,6 +12,7 @@ import {
 
 export interface TrailheadHttpServerOptions {
   engine: TrailheadEngine;
+  dbPath?: string;
   authToken?: string;
 }
 
@@ -38,7 +39,8 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
   server: Server;
   broadcastEvent: (type: string, projectId: string) => void;
 } {
-  const { engine, authToken } = options;
+  const { engine, dbPath = "./trailhead.db", authToken } = options;
+  const instanceId = randomUUID();
   const sseClients = new Set<ServerResponse>();
 
   const broadcastEvent = (type: string, projectId: string) => {
@@ -72,7 +74,13 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
 
     try {
       if (req.method === "GET" && path === "/api/health") {
-        sendJson(res, 200, { status: "ok", device_id: engine.deviceId });
+        sendJson(res, 200, {
+          app: "trailhead",
+          apiVersion: 1,
+          status: "ok",
+          instanceId,
+          device_id: engine.deviceId,
+        });
         return;
       }
 
@@ -146,7 +154,10 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
               trailhead: {
                 command: "node",
                 args: ["packages/mcp/dist/index.js"],
-                env: { TRAILHEAD_DEVICE_ID: engine.deviceId },
+                env: {
+                  TRAILHEAD_DB: dbPath,
+                  TRAILHEAD_DEVICE_ID: engine.deviceId,
+                },
               },
             },
           },

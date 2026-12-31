@@ -1,3 +1,4 @@
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command};
@@ -14,7 +15,7 @@ fn get_app_info() -> &'static str {
 
 #[tauri::command]
 fn get_server_status(state: tauri::State<ServerProcess>) -> &'static str {
-    if is_port_open("127.0.0.1:4318") {
+    if is_trailhead_server_healthy("127.0.0.1:47418") {
         return "running";
     }
     let guard = state.0.lock().ok();
@@ -44,11 +45,21 @@ fn get_installed_mcp_path(app: tauri::AppHandle) -> Option<String> {
     None
 }
 
-fn is_port_open(addr: &str) -> bool {
+fn is_trailhead_server_healthy(addr: &str) -> bool {
     let Ok(sock) = addr.parse::<SocketAddr>() else {
         return false;
     };
-    TcpStream::connect_timeout(&sock, Duration::from_millis(150)).is_ok()
+    let Ok(mut stream) = TcpStream::connect_timeout(&sock, Duration::from_millis(200)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
+    let req = format!("GET /api/health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = String::new();
+    let _ = stream.read_to_string(&mut buf);
+    buf.contains("\"app\":\"trailhead\"")
 }
 
 fn resolve_server_entry(app: &tauri::App) -> Option<PathBuf> {
@@ -99,7 +110,7 @@ fn resolve_db_path(app: &tauri::App) -> PathBuf {
 }
 
 fn maybe_spawn_server(app: &tauri::App) -> Option<Child> {
-    if is_port_open("127.0.0.1:4318") {
+    if is_trailhead_server_healthy("127.0.0.1:47418") {
         return None;
     }
     let entry = resolve_server_entry(app)?;

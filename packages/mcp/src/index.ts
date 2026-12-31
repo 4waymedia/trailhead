@@ -14,10 +14,7 @@ async function main() {
   await server.connect(transport);
 }
 
-// Only start stdio transport when executed directly
-if (process.argv[1]?.endsWith("index.js") || process.argv[1]?.endsWith("index.ts")) {
-  main().catch((err) => {
-    console.error("Trailhead MCP server error:", err);
-    process.exit(1);
-  });
-}
+main().catch((err) => {
+  console.error("Trailhead MCP server error:", err);
+  process.exit(1);
+});
