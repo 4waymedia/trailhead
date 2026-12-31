@@ -524,6 +524,107 @@ export class TrailheadEngine {
         break;
       }
 
+      case "session.heartbeat": {
+        const existing = this.db
+          .prepare("SELECT working_files_json, task_ids_json FROM agent_sessions WHERE session_id = ?")
+          .get(event.payload.session_id) as
+          | { working_files_json: string; task_ids_json: string }
+          | undefined;
+        if (!existing) break;
+        this.db
+          .prepare(
+            `UPDATE agent_sessions
+             SET last_heartbeat = ?, working_files_json = ?, task_ids_json = ?
+             WHERE session_id = ?`
+          )
+          .run(
+            event.wall_time,
+            event.payload.working_files
+              ? JSON.stringify(event.payload.working_files)
+              : existing.working_files_json,
+            event.payload.task_ids ? JSON.stringify(event.payload.task_ids) : existing.task_ids_json,
+            event.payload.session_id
+          );
+        break;
+      }
+
+      case "session.handed_off": {
+        this.db
+          .prepare("UPDATE agent_sessions SET status = 'handed_off', ended_at = ? WHERE session_id = ?")
+          .run(event.wall_time, event.payload.from_session_id);
+        this.db
+          .prepare(
+            `INSERT INTO session_handoffs (handoff_id, project_id, from_session_id, to_agent_id, lane_id, summary, next_steps_json, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            event.id,
+            event.project_id,
+            event.payload.from_session_id,
+            event.payload.to_agent_id ?? null,
+            event.payload.lane_id,
+            event.payload.summary,
+            JSON.stringify(event.payload.next_steps),
+            event.wall_time
+          );
+        break;
+      }
+
+      case "repository.registered": {
+        this.db
+          .prepare(
+            `INSERT INTO repositories (repo_id, project_id, name, local_path, default_branch, created_at)
+             VALUES (?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            event.payload.repo_id,
+            event.project_id,
+            event.payload.name,
+            event.payload.local_path,
+            event.payload.default_branch,
+            event.wall_time
+          );
+        break;
+      }
+
+      case "commit.linked": {
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO commit_links (commit_hash, project_id, task_id, session_id, files_changed_json, message, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            event.payload.commit_hash,
+            event.project_id,
+            event.payload.task_id,
+            event.payload.session_id,
+            JSON.stringify(event.payload.files_changed),
+            event.payload.message,
+            event.wall_time
+          );
+        break;
+      }
+
+      case "test_run.recorded": {
+        this.db
+          .prepare(
+            `INSERT INTO test_runs (test_run_id, project_id, task_id, command, passed, git_revision, output_summary, duration_ms, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            event.payload.test_run_id,
+            event.project_id,
+            event.payload.task_id,
+            event.payload.command,
+            event.payload.passed ? 1 : 0,
+            event.payload.git_revision,
+            event.payload.output_summary,
+            event.payload.duration_ms,
+            event.wall_time
+          );
+        break;
+      }
+
       case "claim.acquired": {
         this.db
           .prepare(
