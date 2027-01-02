@@ -145,7 +145,15 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
             const mcpServer = createTrailheadMcpServer(engine);
             await mcpServer.connect(transport);
           } else if (!transport) {
-            sendJson(res, 400, { error: "Invalid or missing mcp-session-id" });
+            if (sessionId) {
+              sendJson(res, 404, {
+                jsonrpc: "2.0",
+                error: { code: -32001, message: "Session not found" },
+                id: null,
+              });
+            } else {
+              sendJson(res, 400, { error: "Missing mcp-session-id" });
+            }
             return;
           } else if (sessionId) {
             const client = mcpClients.get(sessionId);
@@ -165,7 +173,15 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
         if (req.method === "GET" || req.method === "DELETE") {
           const transport = sessionId ? mcpTransports.get(sessionId) : undefined;
           if (!transport) {
-            sendJson(res, 400, { error: "Invalid or missing mcp-session-id" });
+            if (sessionId) {
+              sendJson(res, 404, {
+                jsonrpc: "2.0",
+                error: { code: -32001, message: "Session not found" },
+                id: null,
+              });
+            } else {
+              sendJson(res, 400, { error: "Missing mcp-session-id" });
+            }
             return;
           }
           await transport.handleRequest(req, res);
