@@ -102,4 +102,4 @@ pnpm typecheck
 pnpm test
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete technical specification and [docs/ROADMAP.md](docs/ROADMAP.md) for the detailed phase checklist and live status.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete technical specification, [docs/AGENT_SETUP.md](docs/AGENT_SETUP.md) for connecting ChatGPT, Claude, Codex, and Cursor, and [docs/ROADMAP.md](docs/ROADMAP.md) for the detailed phase checklist and live status.

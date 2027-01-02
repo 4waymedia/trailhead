@@ -69,6 +69,18 @@ export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
   );
 
   server.tool(
+    "list_projects",
+    "List all non-deleted Trailhead projects in the active database.",
+    {},
+    async () => {
+      const projects = engine.db
+        .prepare("SELECT id, name, description, status, claim_policy, updated_at FROM projects WHERE status != 'deleted' ORDER BY updated_at DESC")
+        .all();
+      return jsonResult({ projects });
+    }
+  );
+
+  server.tool(
     "get_project_state",
     "Return compact project health: metadata, current rule version, stats, open conflicts, and active agent sessions.",
     { project_id: z.string().min(1) },
