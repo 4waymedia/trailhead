@@ -46,10 +46,10 @@ export const AGENT_INITIALIZATION_GUIDE = [
   "",
   "0. FIRST CALL: Always call `trailhead_setup` first when connecting. It returns existing projects, setup instructions, and (if `project_id` is provided) project state + work context in one call.",
   "1. DISCOVER OR CREATE: Check the projects returned by `trailhead_setup` (or `list_projects`). Only call `init_project` if the project does not exist.",
-  "2. LOAD CONTEXT: If not already loaded by `trailhead_setup`, call `get_project_state(project_id)` and `get_work_context(project_id, profile='standard', token_budget=8000)`.",
-  "3. REGISTER SESSION: Call `start_session` with your `agent_id`, `provider`, `model`, `lane_id`, and `git_branch` (or pass them to `trailhead_setup`).",
-  "4. PLAN & CLAIM: For builds, use `create_pipeline` + `add_pipeline_step` (follow `plan_build_pipeline` prompt). For tasks, use `create_task` with orthogonal `task_type` and `scope_origin`. Call `acquire_claim` before editing files.",
-  "5. RECORD & HAND OFF: Log failures with `record_attempt`, log tests with `record_test_run`, update tasks with `update_task`, release claims with `release_claim`, and end/transfer with `compact_chat_context` + `handoff_session` or `end_session`.",
+  "2. SESSION RECOVERY: Inspect `active_sessions` in `project_state` before calling `start_session` so you resume or hand off an existing session rather than creating duplicates.",
+  "3. CONTEXT PER TASK: Before starting EACH task, call `get_work_context(project_id, task_id, profile='standard', token_budget=8000)` to load mandatory rules, dependencies, and prior failed attempts.",
+  "4. PLAN & CLAIM: For builds, use `create_pipeline` + `add_pipeline_step` (group into 3–6 step stages, pair implementation steps with `shell_check`/`validation` and `human_gate`, and set `lane_id` + `depends_on_step_ids`). For tasks, use `create_task` with orthogonal `task_type` and `scope_origin`. Before editing files, call `acquire_claim` with exact resource paths and an ISO-8601 `expires_at` TTL (renew or `release_claim` when done).",
+  "5. VERIFY & HAND OFF: Implementation finished (`status: 'review'`) is distinct from verified (`record_test_run` + `verification: 'passed'`). Log failed approaches with `record_attempt`, compact context with `compact_chat_context`, and finish with `handoff_session` or `end_session`.",
 ].join("\n");
 
 export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
