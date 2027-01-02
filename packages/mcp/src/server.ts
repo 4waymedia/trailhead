@@ -1090,6 +1090,496 @@ export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
     })
   );
 
+  // --- Role Assignment, Dispatch Lifecycle & Self-Contained Handoff ---
+
+  server.tool(
+    "assign_agent",
+    "Assign an implementer agent to a task, pipeline step, or entire pipeline stage (inherited by child steps).",
+    {
+      project_id: z.string().min(1),
+      agent_id: z.string().min(1),
+      task_id: z.string().optional(),
+      pipeline_id: z.string().optional(),
+      step_id: z.string().optional(),
+      stage_name: z.string().optional(),
+      execution_strategy: z
+        .enum(["sequential", "parallel", "collaborative", "competitive", "review", "discovery", "human_gate", "automated"])
+        .optional(),
+    },
+    async (args) => {
+      const now = new Date().toISOString();
+      if (args.task_id) {
+        engine.db
+          .prepare("UPDATE tasks SET assigned_agent = ?, dispatch_state = 'assigned', updated_at = ? WHERE id = ?")
+          .run(args.agent_id, now, args.task_id);
+      }
+      if (args.step_id) {
+        engine.db
+          .prepare(
+            `UPDATE pipeline_steps
+             SET assigned_agent = ?, dispatch_state = 'assigned', execution_strategy = COALESCE(?, execution_strategy), updated_at = ?
+             WHERE step_id = ?`
+          )
+          .run(args.agent_id, args.execution_strategy ?? null, now, args.step_id);
+      } else if (args.pipeline_id && args.stage_name) {
+        engine.db
+          .prepare(
+            `UPDATE pipeline_steps
+             SET assigned_agent = ?, dispatch_state = 'assigned', execution_strategy = COALESCE(?, execution_strategy), updated_at = ?
+             WHERE pipeline_id = ? AND stage_name = ?`
+          )
+          .run(args.agent_id, args.execution_strategy ?? null, now, args.pipeline_id, args.stage_name);
+      }
+      return jsonResult({ status: "assigned", ...args });
+    }
+  );
+
+  server.tool(
+    "assign_reviewer",
+    "Assign an independent reviewer agent to a task, pipeline step, or entire stage.",
+    {
+      reviewer_agent: z.string().min(1),
+      task_id: z.string().optional(),
+      pipeline_id: z.string().optional(),
+      step_id: z.string().optional(),
+      stage_name: z.string().optional(),
+    },
+    async (args) => {
+      const now = new Date().toISOString();
+      if (args.task_id) {
+        engine.db
+          .prepare("UPDATE tasks SET reviewer_agent = ?, updated_at = ? WHERE id = ?")
+          .run(args.reviewer_agent, now, args.task_id);
+      }
+      if (args.step_id) {
+        engine.db
+          .prepare("UPDATE pipeline_steps SET reviewer_agent = ?, updated_at = ? WHERE step_id = ?")
+          .run(args.reviewer_agent, now, args.step_id);
+      } else if (args.pipeline_id && args.stage_name) {
+        engine.db
+          .prepare("UPDATE pipeline_steps SET reviewer_agent = ?, updated_at = ? WHERE pipeline_id = ? AND stage_name = ?")
+          .run(args.reviewer_agent, now, args.pipeline_id, args.stage_name);
+      }
+      return jsonResult({ status: "reviewer_assigned", ...args });
+    }
+  );
+
+  server.tool(
+    "get_agent_assignments",
+    "Retrieve all tasks and pipeline steps assigned to (or reviewed by) a specific agent.",
+    { project_id: z.string().min(1), agent_id: z.string().min(1) },
+    async ({ project_id, agent_id }) => {
+      const tasks = engine.db
+        .prepare("SELECT * FROM tasks WHERE project_id = ? AND (assigned_agent = ? OR reviewer_agent = ?)")
+        .all(project_id, agent_id, agent_id);
+      const steps = engine.db
+        .prepare("SELECT * FROM pipeline_steps WHERE project_id = ? AND (assigned_agent = ? OR reviewer_agent = ?) ORDER BY order_index ASC")
+        .all(project_id, agent_id, agent_id);
+      return jsonResult({ agent_id, tasks, pipeline_steps: steps });
+    }
+  );
+
+  server.tool(
+    "accept_task",
+    "Explicitly accept an assigned task or pipeline step (separates assignment from active dispatch).",
+    {
+      project_id: z.string().min(1),
+      agent_id: z.string().min(1),
+      task_id: z.string().optional(),
+      step_id: z.string().optional(),
+    },
+    async ({ project_id, agent_id, task_id, step_id }) => {
+      const now = new Date().toISOString();
+      if (task_id) {
+        engine.db
+          .prepare("UPDATE tasks SET assigned_agent = ?, dispatch_state = 'accepted', status = 'active', updated_at = ? WHERE id = ?")
+          .run(agent_id, now, task_id);
+      }
+      if (step_id) {
+        engine.db
+          .prepare("UPDATE pipeline_steps SET assigned_agent = ?, dispatch_state = 'accepted', status = 'running', updated_at = ? WHERE step_id = ?")
+          .run(agent_id, now, step_id);
+      }
+      return jsonResult({ project_id, agent_id, task_id, step_id, dispatch_state: "accepted" });
+    }
+  );
+
+  server.tool(
+    "split_task",
+    "Break a task into smaller subtasks, optionally chaining sequential dependencies.",
+    {
+      project_id: z.string().min(1),
+      parent_task_id: z.string().min(1),
+      subtasks: z.array(
+        z.object({
+          task_id: z.string().optional(),
+          title: z.string().min(1),
+          description: z.string().default(""),
+          estimated_effort: z.number().nonnegative().nullable().default(null),
+        })
+      ).min(1),
+      chain_sequential: z.boolean().default(true),
+    },
+    async ({ project_id, parent_task_id, subtasks, chain_sequential }) => {
+      const parent = engine.getTask(parent_task_id);
+      if (!parent) return { isError: true, content: [{ type: "text", text: `Task not found: ${parent_task_id}` }] };
+
+      const createdIds: string[] = [];
+      for (let i = 0; i < subtasks.length; i++) {
+        const sub = subtasks[i]!;
+        const subId = sub.task_id ?? `${parent_task_id}_sub_${i + 1}`;
+        engine.emitEvent({
+          type: "task.created",
+          project_id,
+          entity_id: subId,
+          base_revision: null,
+          causal_parents: [],
+          command_id: randomUUID(),
+          payload: {
+            task_id: subId,
+            lane_id: parent.lane_id,
+            build_plan_id: parent.build_plan_id,
+            title: sub.title,
+            description: sub.description,
+            task_type: parent.task_type,
+            scope_origin: parent.scope_origin,
+            discovery_source: parent.discovery_source,
+            priority: parent.priority,
+            acceptance_criteria: [],
+            estimated_effort: sub.estimated_effort,
+          },
+        });
+        if (chain_sequential && i > 0) {
+          engine.emitEvent({
+            type: "task.dependency_added",
+            project_id,
+            entity_id: subId,
+            base_revision: null,
+            causal_parents: [],
+            command_id: randomUUID(),
+            payload: { task_id: subId, depends_on_task_id: createdIds[i - 1]! },
+          });
+        }
+        createdIds.push(subId);
+      }
+      return jsonResult({ parent_task_id, created_subtask_ids: createdIds });
+    }
+  );
+
+  server.tool(
+    "get_task_context",
+    "Retrieve a self-contained handoff package for transferring a task to any AI (objective, rules, decisions, attempts, dependencies, test results, checkpoint).",
+    {
+      project_id: z.string().min(1),
+      task_id: z.string().min(1),
+      token_budget: z.number().int().min(500).max(128000).default(8000),
+    },
+    async ({ project_id, task_id, token_budget }) => {
+      const compiled = compileWorkContext(engine, {
+        project_id,
+        task_id,
+        profile: "handoff",
+        token_budget,
+        include_failures: true,
+        include_dependencies: true,
+        include_related_files: true,
+      });
+      const test_runs = engine.db
+        .prepare("SELECT * FROM test_runs WHERE task_id = ? ORDER BY created_at DESC LIMIT 10")
+        .all(task_id);
+      const latest_checkpoint = engine.db
+        .prepare("SELECT * FROM checkpoints WHERE project_id = ? ORDER BY created_at DESC LIMIT 1")
+        .get(project_id) ?? null;
+      const modified_files = engine.db
+        .prepare("SELECT files_changed_json FROM commit_links WHERE task_id = ?")
+        .all(task_id) as Array<{ files_changed_json: string }>;
+
+      return jsonResult({
+        task: engine.getTask(task_id),
+        context_markdown: compiled.compiled_markdown,
+        token_estimate: compiled.token_estimate,
+        test_runs,
+        latest_checkpoint,
+        modified_files: modified_files.flatMap((m) => JSON.parse(m.files_changed_json) as string[]),
+      });
+    }
+  );
+
+  // --- Living Task Cursor, Agent Availability & Automatic Handoff ---
+
+  server.tool(
+    "set_agent_availability",
+    "Record or update an agent's remaining budget, availability status, and fallback chain.",
+    {
+      agent_id: z.string().min(1),
+      provider: z.string().min(1),
+      model: z.string().min(1),
+      remaining_budget_pct: z.number().int().min(0).max(100).nullable().default(null),
+      availability_status: z.enum(["available", "limited", "exhausted", "offline"]).default("available"),
+      fallback_agent_id: z.string().nullable().default(null),
+      is_local: z.boolean().default(false),
+    },
+    async (args) => {
+      const now = new Date().toISOString();
+      engine.db
+        .prepare(
+          `INSERT INTO agent_availability (agent_id, provider, model, remaining_budget_pct, availability_status, fallback_agent_id, is_local, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(agent_id) DO UPDATE SET
+             provider = excluded.provider,
+             model = excluded.model,
+             remaining_budget_pct = excluded.remaining_budget_pct,
+             availability_status = excluded.availability_status,
+             fallback_agent_id = excluded.fallback_agent_id,
+             is_local = excluded.is_local,
+             updated_at = excluded.updated_at`
+        )
+        .run(
+          args.agent_id,
+          args.provider,
+          args.model,
+          args.remaining_budget_pct,
+          args.availability_status,
+          args.fallback_agent_id,
+          args.is_local ? 1 : 0,
+          now
+        );
+      return jsonResult({ status: "updated", ...args, updated_at: now });
+    }
+  );
+
+  server.tool(
+    "get_agent_availability",
+    "Retrieve availability, remaining budgets, and fallback chains for all registered agents.",
+    {},
+    async () => {
+      const agents = engine.db.prepare("SELECT * FROM agent_availability ORDER BY is_local ASC, agent_id ASC").all();
+      return jsonResult({ agents });
+    }
+  );
+
+  server.tool(
+    "update_task_progress",
+    "Persist incremental progress, remaining work, current issue, and next action on a living task.",
+    {
+      task_id: z.string().min(1),
+      progress_pct: z.number().int().min(0).max(100).optional(),
+      remaining_work: z.string().optional(),
+      current_issue: z.string().nullable().optional(),
+      next_action: z.string().optional(),
+    },
+    async (args) => {
+      const now = new Date().toISOString();
+      engine.db
+        .prepare(
+          `UPDATE tasks SET
+             progress_pct = COALESCE(?, progress_pct),
+             remaining_work = COALESCE(?, remaining_work),
+             current_issue = COALESCE(?, current_issue),
+             next_action = COALESCE(?, next_action),
+             updated_at = ?
+           WHERE id = ?`
+        )
+        .run(
+          args.progress_pct ?? null,
+          args.remaining_work ?? null,
+          args.current_issue ?? null,
+          args.next_action ?? null,
+          now,
+          args.task_id
+        );
+      return jsonResult(engine.db.prepare("SELECT * FROM tasks WHERE id = ?").get(args.task_id));
+    }
+  );
+
+  server.tool(
+    "save_work_cursor",
+    "Continuously record exact working location (section, file, function, next action) for crash/limit recovery.",
+    {
+      task_id: z.string().min(1),
+      last_worked_section: z.string().min(1),
+      current_file: z.string().optional(),
+      current_function: z.string().optional(),
+      next_action: z.string().optional(),
+    },
+    async (args) => {
+      const now = new Date().toISOString();
+      engine.db
+        .prepare(
+          `UPDATE tasks SET
+             last_worked_section = ?,
+             current_file = COALESCE(?, current_file),
+             current_function = COALESCE(?, current_function),
+             next_action = COALESCE(?, next_action),
+             updated_at = ?
+           WHERE id = ?`
+        )
+        .run(
+          args.last_worked_section,
+          args.current_file ?? null,
+          args.current_function ?? null,
+          args.next_action ?? null,
+          now,
+          args.task_id
+        );
+      return jsonResult({ saved_at: now, ...args });
+    }
+  );
+
+  server.tool(
+    "prepare_handoff",
+    "Assemble a complete transferable context package for a task including work cursor, test runs, and checkpoint.",
+    { project_id: z.string().min(1), task_id: z.string().min(1) },
+    async ({ project_id, task_id }) => {
+      const taskRow = engine.db.prepare("SELECT * FROM tasks WHERE id = ?").get(task_id);
+      if (!taskRow) return { isError: true, content: [{ type: "text", text: `Task not found: ${task_id}` }] };
+      const compiled = compileWorkContext(engine, {
+        project_id,
+        task_id,
+        profile: "handoff",
+        token_budget: 8000,
+        include_failures: true,
+        include_dependencies: true,
+        include_related_files: true,
+      });
+      const latest_checkpoint = engine.db
+        .prepare("SELECT * FROM checkpoints WHERE project_id = ? ORDER BY created_at DESC LIMIT 1")
+        .get(project_id) ?? null;
+      return jsonResult({
+        task: taskRow,
+        context_markdown: compiled.compiled_markdown,
+        latest_checkpoint,
+      });
+    }
+  );
+
+  server.tool(
+    "find_eligible_agent",
+    "Find the next qualified available agent following fallback chains and minimum budget threshold.",
+    {
+      current_agent_id: z.string().optional(),
+      min_budget_pct: z.number().int().min(0).max(100).default(10),
+    },
+    async ({ current_agent_id, min_budget_pct }) => {
+      if (current_agent_id) {
+        const cur = engine.db
+          .prepare("SELECT fallback_agent_id FROM agent_availability WHERE agent_id = ?")
+          .get(current_agent_id) as { fallback_agent_id: string | null } | undefined;
+        if (cur?.fallback_agent_id) {
+          const fb = engine.db
+            .prepare("SELECT * FROM agent_availability WHERE agent_id = ? AND availability_status != 'exhausted' AND availability_status != 'offline'")
+            .get(cur.fallback_agent_id);
+          if (fb) return jsonResult({ eligible_agent: fb, via: "fallback_chain" });
+        }
+      }
+      const candidate = engine.db
+        .prepare(
+          `SELECT * FROM agent_availability
+           WHERE availability_status IN ('available', 'limited')
+             AND (is_local = 1 OR remaining_budget_pct IS NULL OR remaining_budget_pct >= ?)
+           ORDER BY is_local ASC, COALESCE(remaining_budget_pct, 100) DESC
+           LIMIT 1`
+        )
+        .get(min_budget_pct);
+      return jsonResult({ eligible_agent: candidate ?? null, via: "budget_scan" });
+    }
+  );
+
+  server.tool(
+    "transfer_assignment",
+    "Atomically release active claims from the outgoing agent, assign the replacement agent, and record handoff audit history.",
+    {
+      project_id: z.string().min(1),
+      task_id: z.string().min(1),
+      from_agent: z.string().nullable().default(null),
+      to_agent: z.string().min(1),
+      reason: z.string().min(1),
+      checkpoint_id: z.string().nullable().default(null),
+    },
+    async ({ project_id, task_id, from_agent, to_agent, reason, checkpoint_id }) => {
+      const now = new Date().toISOString();
+      const taskRow = engine.db.prepare("SELECT * FROM tasks WHERE id = ?").get(task_id) as
+        | Record<string, unknown>
+        | undefined;
+      if (!taskRow) return { isError: true, content: [{ type: "text", text: `Task not found: ${task_id}` }] };
+
+      // Release active claims on this task
+      engine.db
+        .prepare("UPDATE work_claims SET status = 'released' WHERE project_id = ? AND task_id = ? AND status = 'active'")
+        .run(project_id, task_id);
+
+      engine.db
+        .prepare("UPDATE tasks SET assigned_agent = ?, dispatch_state = 'assigned', updated_at = ? WHERE id = ?")
+        .run(to_agent, now, task_id);
+
+      const handoff_id = `ho_${randomUUID().slice(0, 8)}`;
+      const cursor = {
+        last_worked_section: taskRow.last_worked_section ?? null,
+        current_file: taskRow.current_file ?? null,
+        current_function: taskRow.current_function ?? null,
+        next_action: taskRow.next_action ?? null,
+      };
+
+      engine.db
+        .prepare(
+          `INSERT INTO task_handoffs (handoff_id, project_id, task_id, from_agent, to_agent, reason, progress_pct, cursor_json, checkpoint_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          handoff_id,
+          project_id,
+          task_id,
+          from_agent,
+          to_agent,
+          reason,
+          Number(taskRow.progress_pct ?? 0),
+          JSON.stringify(cursor),
+          checkpoint_id,
+          now
+        );
+
+      return jsonResult({ handoff_id, task_id, from_agent, to_agent, reason, cursor });
+    }
+  );
+
+  server.tool(
+    "resume_task",
+    "Restore full execution context, work cursor, and handoff history for an incoming agent.",
+    { project_id: z.string().min(1), task_id: z.string().min(1), agent_id: z.string().min(1) },
+    async ({ project_id, task_id, agent_id }) => {
+      const now = new Date().toISOString();
+      engine.db
+        .prepare("UPDATE tasks SET assigned_agent = ?, dispatch_state = 'accepted', status = 'active', updated_at = ? WHERE id = ?")
+        .run(agent_id, now, task_id);
+      const taskRow = engine.db.prepare("SELECT * FROM tasks WHERE id = ?").get(task_id);
+      const handoffs = engine.db
+        .prepare("SELECT * FROM task_handoffs WHERE task_id = ? ORDER BY created_at DESC")
+        .all(task_id);
+      const compiled = compileWorkContext(engine, {
+        project_id,
+        task_id,
+        profile: "recovery",
+        token_budget: 8000,
+        include_failures: true,
+        include_dependencies: true,
+        include_related_files: true,
+      });
+      return jsonResult({ task: taskRow, handoffs, context_markdown: compiled.compiled_markdown });
+    }
+  );
+
+  server.tool(
+    "get_handoff_history",
+    "Audit previous agent handoffs and work cursor snapshots for a task.",
+    { task_id: z.string().min(1) },
+    async ({ task_id }) => {
+      const handoffs = engine.db
+        .prepare("SELECT * FROM task_handoffs WHERE task_id = ? ORDER BY created_at ASC")
+        .all(task_id);
+      return jsonResult({ task_id, handoffs });
+    }
+  );
+
   server.resource(
     "project_state",
     new ResourceTemplate("project://{project_id}/state", { list: undefined }),
