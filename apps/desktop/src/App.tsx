@@ -1,3 +1,4 @@
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   Activity,
   AlertCircle,
@@ -5,9 +6,11 @@ import {
   BarChart3,
   BookOpen,
   Bot,
+  Check,
   CheckCircle2,
   ChevronRight,
   Clock,
+  Copy,
   Eye,
   Flag,
   GitBranch,
@@ -120,6 +123,7 @@ export default function App() {
   const [dbDirInput, setDbDirInput] = useState<string>("");
   const [mcpPath, setMcpPath] = useState<string>("packages/mcp/dist/index.js");
   const [dbSaveMsg, setDbSaveMsg] = useState<string | null>(null);
+  const [copiedMcp, setCopiedMcp] = useState(false);
   const [liveStatus, setLiveStatus] = useState<"demo" | "connected" | "offline">("demo");
 
   const fetchLive = async (targetProjectId = selectedProjectId) => {
@@ -241,13 +245,21 @@ export default function App() {
     });
   }, []);
 
-  const handleSaveDbLocation = async () => {
+  const pickFolder = async (title: string): Promise<string | null> => {
+    const inTauri = Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+    if (!inTauri) return null;
+    const selected = await openDialog({ directory: true, multiple: false, title });
+    return typeof selected === "string" ? selected : null;
+  };
+
+  const handleSaveDbLocation = async (explicitDir?: string) => {
     setDbSaveMsg(null);
     const tauriInvoke = (window as unknown as { __TAURI_INTERNALS__?: { invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T> } })
       .__TAURI_INTERNALS__?.invoke;
-    if (!tauriInvoke || !dbDirInput.trim()) return;
+    const targetDir = (explicitDir ?? dbDirInput).trim();
+    if (!tauriInvoke || !targetDir) return;
     try {
-      const updated = await tauriInvoke<string>("set_database_location", { dbDir: dbDirInput.trim() });
+      const updated = await tauriInvoke<string>("set_database_location", { dbDir: targetDir });
       setDbLocation(updated);
       setDbSaveMsg(`Database initialized at ${updated}`);
       setDbDirInput("");
@@ -943,6 +955,7 @@ export default function App() {
                 <h2 className="text-base font-semibold mb-1">Core Engine & Database Location</h2>
                 <div className="text-xs text-slate-600 space-y-1">
                   <div>Endpoint: <code className="bg-slate-100 px-1.5 py-0.5 rounded">{API_BASE}</code></div>
+                  <div>Streamable HTTP MCP: <code className="bg-slate-100 px-1.5 py-0.5 rounded">{API_BASE}/mcp</code></div>
                   <div>Status: <span className="font-semibold capitalize">{liveStatus}</span></div>
                   {dbLocation && (
                     <div>Active SQLite DB: <code className="bg-slate-100 px-1.5 py-0.5 rounded break-all">{dbLocation}</code></div>
@@ -952,9 +965,22 @@ export default function App() {
                   <input
                     value={dbDirInput}
                     onChange={(e) => setDbDirInput(e.target.value)}
-                    placeholder="Choose database folder (e.g. D:\TrailheadData)"
+                    placeholder="Choose database folder (e.g. E:\Trailhead\database)"
                     className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm"
                   />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const folder = await pickFolder("Select Trailhead Database Folder");
+                      if (folder) {
+                        setDbDirInput(folder);
+                        await handleSaveDbLocation(folder);
+                      }
+                    }}
+                    className="px-3.5 py-2 border border-slate-300 bg-white text-slate-700 rounded-lg text-xs font-medium hover:bg-slate-50"
+                  >
+                    Browse...
+                  </button>
                   <button
                     type="button"
                     onClick={() => void handleSaveDbLocation()}
@@ -966,24 +992,54 @@ export default function App() {
                 {dbSaveMsg && <div className="text-xs text-blue-700 bg-blue-50 p-2 rounded">{dbSaveMsg}</div>}
                 <div>
                   <div className="text-xs font-medium text-slate-700 mb-1">MCP Client Config (`mcp.json`)</div>
-                  <pre className="text-[11px] bg-slate-900 text-slate-100 p-3 rounded-lg overflow-x-auto">
-                    {JSON.stringify(
-                      {
-                        mcpServers: {
-                          trailhead: {
-                            command: "node",
-                            args: [mcpPath],
-                            env: {
-                              TRAILHEAD_DB: dbLocation || "./trailhead.db",
-                              TRAILHEAD_DEVICE_ID: "workstation_01",
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cfg = JSON.stringify(
+                          {
+                            mcpServers: {
+                              trailhead: {
+                                command: "node",
+                                args: [mcpPath],
+                                env: {
+                                  TRAILHEAD_DB: dbLocation || "./trailhead.db",
+                                  TRAILHEAD_DEVICE_ID: "workstation_01",
+                                },
+                              },
+                            },
+                          },
+                          null,
+                          2
+                        );
+                        void navigator.clipboard.writeText(cfg);
+                        setCopiedMcp(true);
+                        setTimeout(() => setCopiedMcp(false), 1800);
+                      }}
+                      title="Copy mcp.json"
+                      className="absolute top-2 right-2 p-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition flex items-center gap-1 text-[11px]"
+                    >
+                      {copiedMcp ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                    <pre className="text-[11px] bg-slate-900 text-slate-100 p-3 pr-10 rounded-lg overflow-x-auto">
+                      {JSON.stringify(
+                        {
+                          mcpServers: {
+                            trailhead: {
+                              command: "node",
+                              args: [mcpPath],
+                              env: {
+                                TRAILHEAD_DB: dbLocation || "./trailhead.db",
+                                TRAILHEAD_DEVICE_ID: "workstation_01",
+                              },
                             },
                           },
                         },
-                      },
-                      null,
-                      2
-                    )}
-                  </pre>
+                        null,
+                        2
+                      )}
+                    </pre>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1009,12 +1065,24 @@ export default function App() {
               placeholder="Short description"
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
             />
-            <input
-              value={bootDir}
-              onChange={(e) => setBootDir(e.target.value)}
-              placeholder="Optional repo folder (exports CLAUDE.md & .agents/)"
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-            />
+            <div className="flex gap-2">
+              <input
+                value={bootDir}
+                onChange={(e) => setBootDir(e.target.value)}
+                placeholder="Optional repo folder (exports CLAUDE.md & .agents/)"
+                className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const folder = await pickFolder("Select Project Repository Folder");
+                  if (folder) setBootDir(folder);
+                }}
+                className="px-3 py-2 border border-slate-300 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Browse...
+              </button>
+            </div>
             {bootError && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 p-2.5 rounded-lg">{bootError}</div>}
             {bootResult && <div className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 p-2.5 rounded-lg">{bootResult}</div>}
             <div className="flex justify-end gap-2 pt-2">
