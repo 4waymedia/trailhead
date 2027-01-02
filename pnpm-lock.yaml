@@ -120,9 +120,15 @@ importers:
 
   packages/server:
     dependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.12.1
+        version: 1.32.3(zod@3.25.76)
       '@trailhead/core':
         specifier: workspace:*
         version: link:../core
+      '@trailhead/mcp':
+        specifier: workspace:*
+        version: link:../mcp
     devDependencies:
       '@types/node':
         specifier: ^22.13.10

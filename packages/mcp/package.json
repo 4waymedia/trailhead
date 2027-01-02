@@ -2,12 +2,19 @@
   "name": "@trailhead/mcp",
   "version": "0.1.0",
   "type": "module",
-  "main": "./dist/index.js",
+  "main": "./dist/server.js",
+  "types": "./dist/server.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    }
+  },
   "bin": {
     "trailhead-mcp": "./dist/index.js"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
     "bundle": "esbuild src/index.ts --bundle --platform=node --format=esm --external:node:sqlite --outfile=../../apps/desktop/src-tauri/resources/mcp.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"

@@ -12,7 +12,9 @@
     "start": "node dist/index.js"
   },
   "dependencies": {
-    "@trailhead/core": "workspace:*"
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "@trailhead/core": "workspace:*",
+    "@trailhead/mcp": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",

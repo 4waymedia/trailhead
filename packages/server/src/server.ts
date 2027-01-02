@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import {
   TrailheadEngine,
   computeEffortMetrics,
@@ -13,6 +15,7 @@ import {
   revokeAllPermissions,
   type ReportType,
 } from "@trailhead/core";
+import { createTrailheadMcpServer } from "@trailhead/mcp";
 
 export interface TrailheadHttpServerOptions {
   engine: TrailheadEngine;
@@ -46,6 +49,7 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
   const { engine, dbPath = "./trailhead.db", authToken } = options;
   const instanceId = randomUUID();
   const sseClients = new Set<ServerResponse>();
+  const mcpTransports = new Map<string, StreamableHTTPServerTransport>();
 
   const broadcastEvent = (type: string, projectId: string) => {
     const payload = `data: ${JSON.stringify({ type, project_id: projectId, ts: new Date().toISOString() })}\n\n`;
@@ -58,8 +62,9 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
     if (req.method === "OPTIONS") {
       res.writeHead(204, {
         "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET,POST,PATCH,OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type,Authorization",
+        "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type,Authorization,mcp-session-id",
+        "Access-Control-Expose-Headers": "mcp-session-id",
       });
       res.end();
       return;
@@ -77,6 +82,50 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
     const path = url.pathname;
 
     try {
+      if (path === "/mcp") {
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.setHeader("Access-Control-Expose-Headers", "mcp-session-id");
+        const sessionId = req.headers["mcp-session-id"] as string | undefined;
+
+        if (req.method === "POST") {
+          const body = await readJsonBody(req);
+          let transport = sessionId ? mcpTransports.get(sessionId) : undefined;
+
+          if (!transport && isInitializeRequest(body)) {
+            transport = new StreamableHTTPServerTransport({
+              sessionIdGenerator: () => randomUUID(),
+              onsessioninitialized: (sid) => {
+                mcpTransports.set(sid, transport!);
+              },
+            });
+            transport.onclose = () => {
+              if (transport?.sessionId) {
+                mcpTransports.delete(transport.sessionId);
+              }
+            };
+            const mcpServer = createTrailheadMcpServer(engine);
+            await mcpServer.connect(transport);
+          } else if (!transport) {
+            sendJson(res, 400, { error: "Invalid or missing mcp-session-id" });
+            return;
+          }
+
+          await transport.handleRequest(req, res, body);
+          broadcastEvent("mcp.activity", "all");
+          return;
+        }
+
+        if (req.method === "GET" || req.method === "DELETE") {
+          const transport = sessionId ? mcpTransports.get(sessionId) : undefined;
+          if (!transport) {
+            sendJson(res, 400, { error: "Invalid or missing mcp-session-id" });
+            return;
+          }
+          await transport.handleRequest(req, res);
+          return;
+        }
+      }
+
       if (req.method === "GET" && path === "/api/health") {
         sendJson(res, 200, {
           app: "trailhead",
@@ -84,6 +133,7 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
           status: "ok",
           instanceId,
           device_id: engine.deviceId,
+          mcpStreamableHttp: "/mcp",
         });
         return;
       }

@@ -955,6 +955,7 @@ export default function App() {
                 <h2 className="text-base font-semibold mb-1">Core Engine & Database Location</h2>
                 <div className="text-xs text-slate-600 space-y-1">
                   <div>Endpoint: <code className="bg-slate-100 px-1.5 py-0.5 rounded">{API_BASE}</code></div>
+                  <div>Streamable HTTP MCP: <code className="bg-slate-100 px-1.5 py-0.5 rounded">{API_BASE}/mcp</code></div>
                   <div>Status: <span className="font-semibold capitalize">{liveStatus}</span></div>
                   {dbLocation && (
                     <div>Active SQLite DB: <code className="bg-slate-100 px-1.5 py-0.5 rounded break-all">{dbLocation}</code></div>
