@@ -44,6 +44,7 @@ export async function fetchOverview(projectId: string, token?: string | null): P
     priority: String(t.priority),
     status: String(t.status),
     verification: String(t.verification),
+    assigned_agent: t.assigned_agent ? String(t.assigned_agent) : null,
   }));
 
   return {

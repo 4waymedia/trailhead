@@ -7,17 +7,25 @@ interface PipelineViewProps {
   projectId: string;
   pipeline: PipelineItem;
   demoMode: boolean;
+  availableAgents?: string[];
   onUpdatePipeline: (next: PipelineItem) => void;
 }
 
 const AGENT_BADGE: Record<string, string> = {
+  chatgpt: "bg-teal-50 text-teal-700 border-teal-200",
   claude: "bg-amber-50 text-amber-700 border-amber-200",
   codex: "bg-blue-50 text-blue-700 border-blue-200",
   qwen: "bg-purple-50 text-purple-700 border-purple-200",
   human: "bg-emerald-50 text-emerald-700 border-emerald-200",
 };
 
-export function PipelineView({ projectId, pipeline, demoMode, onUpdatePipeline }: PipelineViewProps) {
+export function PipelineView({
+  projectId,
+  pipeline,
+  demoMode,
+  availableAgents = ["chatgpt", "claude", "codex", "qwen", "human"],
+  onUpdatePipeline,
+}: PipelineViewProps) {
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [targetStage, setTargetStage] = useState(
     pipeline.steps[pipeline.steps.length - 1]?.stage_name ?? "01 · Implementation"
@@ -73,6 +81,26 @@ export function PipelineView({ projectId, pipeline, demoMode, onUpdatePipeline }
     if (res.ok) {
       const json = (await res.json()) as { token_estimate: number; resolved_context_markdown: string };
       setPreviewText(`~${json.token_estimate} tokens resolved:\n\n${json.resolved_context_markdown.slice(0, 420)}...`);
+    }
+  };
+
+  const handleAssignStep = async (stepId: string, nextAgent: string) => {
+    const updatedSteps = pipeline.steps.map((s) =>
+      s.step_id === stepId ? { ...s, assigned_agent: nextAgent } : s
+    );
+    onUpdatePipeline({ ...pipeline, steps: updatedSteps });
+    if (!demoMode) {
+      const res = await fetch(
+        `${API_BASE}/api/projects/${encodeURIComponent(projectId)}/pipelines/${encodeURIComponent(pipeline.pipeline_id)}/steps/${encodeURIComponent(stepId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ assigned_agent: nextAgent }),
+        }
+      );
+      if (res.ok) {
+        onUpdatePipeline((await res.json()) as PipelineItem);
+      }
     }
   };
 
@@ -180,9 +208,19 @@ export function PipelineView({ projectId, pipeline, demoMode, onUpdatePipeline }
                             <div className="text-[11px] text-slate-400">{step.kind}</div>
                           </div>
                         </div>
-                        <span className={`px-2 py-0.5 rounded-md text-xs font-medium border capitalize shrink-0 ${badgeStyle}`}>
-                          {step.assigned_agent}
-                        </span>
+                        <select
+                          aria-label={`Assign agent for ${step.title}`}
+                          value={step.assigned_agent}
+                          onChange={(e) => void handleAssignStep(step.step_id, e.target.value)}
+                          onClick={(e) => e.stopPropagation()}
+                          className={`px-2 py-0.5 rounded-md text-xs font-medium border capitalize shrink-0 cursor-pointer ${badgeStyle}`}
+                        >
+                          {Array.from(new Set([...availableAgents, step.assigned_agent])).map((ag) => (
+                            <option key={ag} value={ag}>
+                              {ag}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     );
                   })}
@@ -209,10 +247,11 @@ export function PipelineView({ projectId, pipeline, demoMode, onUpdatePipeline }
                 onChange={(e) => setAssignedAgent(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
               >
-                <option value="codex">Codex</option>
-                <option value="claude">Claude</option>
-                <option value="qwen">Qwen (Local)</option>
-                <option value="human">Human Gate</option>
+                {availableAgents.map((ag) => (
+                  <option key={ag} value={ag}>
+                    {ag === "qwen" ? "Qwen (Local)" : ag === "human" ? "Human Gate" : ag}
+                  </option>
+                ))}
               </select>
             </div>
             <div>

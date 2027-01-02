@@ -455,6 +455,17 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
             priority: body.priority as "P2" | undefined,
           },
         });
+        if (typeof body.assigned_agent === "string" || body.assigned_agent === null) {
+          engine.db
+            .prepare(
+              `UPDATE tasks SET
+                 assigned_agent = ?,
+                 dispatch_state = CASE WHEN ? IS NOT NULL AND dispatch_state = 'unassigned' THEN 'assigned' ELSE dispatch_state END,
+                 updated_at = ?
+               WHERE id = ?`
+            )
+            .run(body.assigned_agent, body.assigned_agent, new Date().toISOString(), taskId);
+        }
         broadcastEvent("task.updated", projectId);
         sendJson(res, 200, resEvt);
         return;
@@ -477,6 +488,32 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
         });
         broadcastEvent("pipeline.created", projectId);
         sendJson(res, 201, { pipeline_id });
+        return;
+      }
+
+      const patchStepMatch = path.match(/^\/api\/projects\/([^/]+)\/pipelines\/([^/]+)\/steps\/([^/]+)$/);
+      if (req.method === "PATCH" && patchStepMatch) {
+        const projectId = decodeURIComponent(patchStepMatch[1]!);
+        const pipelineId = decodeURIComponent(patchStepMatch[2]!);
+        const stepId = decodeURIComponent(patchStepMatch[3]!);
+        const body = await readJsonBody(req);
+        engine.db
+          .prepare(
+            `UPDATE pipeline_steps SET
+               assigned_agent = COALESCE(?, assigned_agent),
+               reviewer_agent = COALESCE(?, reviewer_agent),
+               status = COALESCE(?, status)
+             WHERE step_id = ? AND pipeline_id = ?`
+          )
+          .run(
+            typeof body.assigned_agent === "string" ? body.assigned_agent : null,
+            typeof body.reviewer_agent === "string" ? body.reviewer_agent : null,
+            typeof body.status === "string" ? body.status : null,
+            stepId,
+            pipelineId
+          );
+        broadcastEvent("pipeline.step.updated", projectId);
+        sendJson(res, 200, getPipelineWithSteps(engine, pipelineId));
         return;
       }
 

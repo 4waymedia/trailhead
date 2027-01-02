@@ -23,6 +23,7 @@ export interface TaskItem {
   priority: string;
   status: string;
   verification: string;
+  assigned_agent?: string | null;
 }
 
 export interface PipelineStepItem {

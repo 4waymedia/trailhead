@@ -3,11 +3,20 @@ import type { TaskItem } from "../types.ts";
 
 interface TaskDetailDrawerProps {
   task: TaskItem | null;
+  availableAgents?: string[];
   onClose: () => void;
-  onUpdateTask: (taskId: string, patch: { status?: string; verification?: string }) => Promise<void>;
+  onUpdateTask: (
+    taskId: string,
+    patch: { status?: string; verification?: string; assigned_agent?: string | null }
+  ) => Promise<void>;
 }
 
-export function TaskDetailDrawer({ task, onClose, onUpdateTask }: TaskDetailDrawerProps) {
+export function TaskDetailDrawer({
+  task,
+  availableAgents = ["chatgpt", "claude", "codex", "qwen", "human"],
+  onClose,
+  onUpdateTask,
+}: TaskDetailDrawerProps) {
   if (!task) return null;
 
   return (
@@ -41,6 +50,22 @@ export function TaskDetailDrawer({ task, onClose, onUpdateTask }: TaskDetailDraw
               <div className="text-slate-500 mb-0.5">Verification</div>
               <div className="font-semibold capitalize">{task.verification}</div>
             </div>
+          </div>
+
+          <div className="space-y-2 pt-2 border-t border-slate-100">
+            <div className="text-xs font-semibold text-slate-700 uppercase tracking-wider">Assigned Agent</div>
+            <select
+              value={task.assigned_agent ?? ""}
+              onChange={(e) => void onUpdateTask(task.id, { assigned_agent: e.target.value || null })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
+            >
+              <option value="">Unassigned</option>
+              {Array.from(new Set(task.assigned_agent ? [...availableAgents, task.assigned_agent] : availableAgents)).map((ag) => (
+                <option key={ag} value={ag}>
+                  {ag}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="space-y-2 pt-2 border-t border-slate-100">

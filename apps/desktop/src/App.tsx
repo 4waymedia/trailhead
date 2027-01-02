@@ -282,7 +282,22 @@ export default function App() {
     setShowNewTask(false);
   };
 
-  const handleUpdateTask = async (taskId: string, patch: { status?: string; verification?: string }) => {
+  const availableAgents = Array.from(
+    new Set([
+      "chatgpt",
+      "claude",
+      "codex",
+      "qwen",
+      "human",
+      ...data.agents.map((a) => a.name),
+      ...(data.agent_availability ?? []).map((a) => a.agent_id),
+    ])
+  );
+
+  const handleUpdateTask = async (
+    taskId: string,
+    patch: { status?: string; verification?: string; assigned_agent?: string | null }
+  ) => {
     if (demoMode) {
       setData((prev) => ({
         ...prev,
@@ -668,6 +683,7 @@ export default function App() {
               projectId={data.project.id}
               pipeline={pipeline}
               demoMode={demoMode}
+              availableAgents={availableAgents}
               onUpdatePipeline={setPipeline}
             />
           )}
@@ -689,6 +705,7 @@ export default function App() {
                     <th className="py-3 px-4">ID</th>
                     <th className="py-3 px-4">Title</th>
                     <th className="py-3 px-4">Type / Scope</th>
+                    <th className="py-3 px-4">Agent</th>
                     <th className="py-3 px-4">Priority</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4">Verification</th>
@@ -702,6 +719,7 @@ export default function App() {
                         <td className="py-3 px-4 font-mono text-xs">{t.id}</td>
                         <td className="py-3 px-4 font-medium">{t.title}</td>
                         <td className="py-3 px-4 text-xs text-slate-600">{t.type} · {t.scope}</td>
+                        <td className="py-3 px-4 text-xs text-slate-700">{t.assigned_agent ?? "Unassigned"}</td>
                         <td className="py-3 px-4">{t.priority}</td>
                         <td className="py-3 px-4 capitalize">{t.status}</td>
                         <td className="py-3 px-4 capitalize">{t.verification}</td>
@@ -1100,6 +1118,7 @@ export default function App() {
 
       <TaskDetailDrawer
         task={selectedTask}
+        availableAgents={availableAgents}
         onClose={() => setSelectedTask(null)}
         onUpdateTask={handleUpdateTask}
       />
