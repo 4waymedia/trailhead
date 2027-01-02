@@ -885,6 +885,20 @@ export default function App() {
                     </pre>
                   </div>
                 </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 text-xs text-slate-700 space-y-2">
+                  <div className="font-semibold text-slate-900">Agent Connection Instructions</div>
+                  <ul className="list-disc pl-4 space-y-1">
+                    <li>
+                      <strong>ChatGPT / HTTP Connectors:</strong> Set Type to <code className="bg-white px-1 rounded border">Streamable HTTP</code>, URL to <code className="bg-white px-1 rounded border">{API_BASE}/mcp</code>, and add header <code className="bg-white px-1 rounded border">ai_agent: chatgpt</code> (or <code className="bg-white px-1 rounded border">claude</code> / <code className="bg-white px-1 rounded border">codex</code>).
+                    </li>
+                    <li>
+                      <strong>Cloud-Hosted AI (e.g. ChatGPT Cloud):</strong> Expose <code className="bg-white px-1 rounded border">{API_BASE}/mcp</code> via an HTTPS tunnel (Cloudflare Tunnel or ngrok) and set <code className="bg-white px-1 rounded border">TRAILHEAD_AUTH_TOKEN</code>.
+                    </li>
+                    <li>
+                      <strong>Local IDE / CLI Clients:</strong> Paste the <code className="bg-white px-1 rounded border">mcp.json</code> above into Claude Desktop, Cursor, or Antigravity.
+                    </li>
+                  </ul>
+                </div>
               </div>
             </div>
           )}
