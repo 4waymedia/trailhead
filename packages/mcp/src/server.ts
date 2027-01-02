@@ -57,9 +57,9 @@ export const AGENT_INITIALIZATION_GUIDE = [
   "0. FIRST CALL: Always call `trailhead_setup` first when connecting. It returns existing projects, setup instructions, and (if `project_id` is provided) project state + work context in one call.",
   "1. DISCOVER OR CREATE: Check the projects returned by `trailhead_setup` (or `list_projects`). Only call `init_project` if the project does not exist.",
   "2. SESSION RECOVERY: Inspect `active_sessions` in `project_state` before calling `start_session` so you resume or hand off an existing session rather than creating duplicates.",
-  "3. CONTEXT PER TASK: Before starting EACH task, call `get_work_context(project_id, task_id, profile='standard', token_budget=8000)` to load mandatory rules, dependencies, and prior failed attempts.",
+  "3. CONTEXT PER TASK: Before starting EACH task, call `get_work_context(project_id, task_id, profile='standard', token_budget=8000)` and `get_task_context(project_id, task_id, level='L2')` to load mandatory rules, attached `CTX-XXXX` references, dependencies, and prior failed attempts.",
   "4. PLAN & CLAIM: For builds, use `create_pipeline` + `add_pipeline_step` (group into 3–6 step stages, pair implementation steps with `shell_check`/`validation` and `human_gate`, and set `lane_id` + `depends_on_step_ids`). For tasks, use `create_task` with orthogonal `task_type` and `scope_origin`. Before editing files, call `acquire_claim` with exact resource paths and an ISO-8601 `expires_at` TTL (renew or `release_claim` when done).",
-  "5. VERIFY & HAND OFF: Implementation finished (`status: 'review'`) is distinct from verified (`record_test_run` + `verification: 'passed'`). Log failed approaches with `record_attempt`, compact context with `compact_chat_context`, and finish with `handoff_session` or `end_session`.",
+  "5. VERIFY, MAINTAIN CONTEXT & HAND OFF: Implementation finished (`status: 'review'`) is distinct from verified (`record_test_run` + `verification: 'passed'`). Register or refresh changed code/decisions in the Context Registry (`create_context`, `update_context`, `validate_context`), log failed approaches with `record_attempt`, compact context with `compact_chat_context`, and finish with `handoff_session` or `end_session`.",
   "",
   SUBSCRIPTION_USAGE_POLICY_MARKDOWN,
 ].join("\n");
