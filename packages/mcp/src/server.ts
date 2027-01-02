@@ -3,6 +3,7 @@ import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mc
 import {
   AttemptOutcomeSchema,
   ClaimPolicySchema,
+  ContextEntryRow,
   ContextProfileSchema,
   DiscoverySourceSchema,
   MemoryAuthoritySchema,
@@ -25,9 +26,11 @@ import {
   compareCheckpoints,
   compileWorkContext,
   createCheckpoint,
+  createContextEntry,
   createPipeline,
   detectUntrackedWork,
   exportAiFiles,
+  formatContextAtLevel,
   generateReport,
   getPipelineWithSteps,
   grantPermission,
@@ -36,6 +39,8 @@ import {
   reorderPipelineSteps,
   revokeAllPermissions,
   revokePermission,
+  updateContextEntry,
+  validateContextEntry,
 } from "@trailhead/core";
 import { z } from "zod";
 
@@ -1274,13 +1279,15 @@ export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
 
   server.tool(
     "get_task_context",
-    "Retrieve a self-contained handoff package for transferring a task to any AI (objective, rules, decisions, attempts, dependencies, test results, checkpoint).",
+    "Retrieve a self-contained handoff package for transferring a task to any AI (objective, attached contexts with per-task instructions, rules, decisions, attempts, dependencies, test results, checkpoint).",
     {
       project_id: z.string().min(1),
       task_id: z.string().min(1),
       token_budget: z.number().int().min(500).max(128000).default(8000),
+      level: z.enum(["L0", "L1", "L2", "L3", "L4"]).default("L2"),
+      repo_root: z.string().optional(),
     },
-    async ({ project_id, task_id, token_budget }) => {
+    async ({ project_id, task_id, token_budget, level, repo_root }) => {
       const compiled = compileWorkContext(engine, {
         project_id,
         task_id,
@@ -1300,8 +1307,24 @@ export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
         .prepare("SELECT files_changed_json FROM commit_links WHERE task_id = ?")
         .all(task_id) as Array<{ files_changed_json: string }>;
 
+      const refs = engine.db
+        .prepare("SELECT * FROM task_context_refs WHERE task_id = ? ORDER BY created_at ASC")
+        .all(task_id) as Array<Record<string, unknown>>;
+      const attached_contexts = refs.map((r) => {
+        const entry = engine.db
+          .prepare("SELECT * FROM context_entries WHERE id = ?")
+          .get(String(r.context_id)) as ContextEntryRow | undefined;
+        return {
+          context_id: r.context_id,
+          access_mode: r.access_mode,
+          instructions: r.instructions,
+          context: entry ? formatContextAtLevel(engine, entry, level, repo_root) : null,
+        };
+      });
+
       return jsonResult({
         task: engine.getTask(task_id),
+        attached_contexts,
         context_markdown: compiled.compiled_markdown,
         token_estimate: compiled.token_estimate,
         test_runs,
@@ -1912,6 +1935,335 @@ export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
         task: taskRow,
         checkpoint: latestCheckpoint ?? null,
       });
+    }
+  );
+
+  const ContextTypeEnum = z.enum([
+    "project",
+    "architecture",
+    "module",
+    "class",
+    "function",
+    "code_section",
+    "database",
+    "api",
+    "decision",
+    "constraint",
+    "design",
+    "documentation",
+    "research",
+    "failure",
+    "test",
+    "asset",
+    "user_instruction",
+  ]);
+  const RetrievalLevelEnum = z.enum(["L0", "L1", "L2", "L3", "L4"]);
+
+  server.tool(
+    "create_context",
+    "Register a first-class persistent context entry (code symbol/lines, architecture, decision, constraint, test, research, etc.) with stable CTX-XXXX identity.",
+    {
+      id: z.string().optional(),
+      project_id: z.string().min(1),
+      context_type: ContextTypeEnum.default("code_section"),
+      title: z.string().min(1),
+      description: z.string().default(""),
+      why_it_matters: z.string().default(""),
+      limitations: z.array(z.string()).default([]),
+      considerations: z.array(z.string()).default([]),
+      repository_id: z.string().nullable().default(null),
+      file_path: z.string().nullable().default(null),
+      symbol: z.string().nullable().default(null),
+      symbol_type: z.string().nullable().default(null),
+      start_line: z.number().int().min(1).nullable().default(null),
+      end_line: z.number().int().min(1).nullable().default(null),
+      language: z.string().nullable().default(null),
+      git_revision: z.string().nullable().default(null),
+      parent_symbol: z.string().nullable().default(null),
+      created_by: z.string().nullable().default(null),
+      repo_root: z.string().nullable().default(null),
+    },
+    async (args) => {
+      const created = createContextEntry(engine, args);
+      return jsonResult(formatContextAtLevel(engine, created, "L2", args.repo_root));
+    }
+  );
+
+  server.tool(
+    "get_context",
+    "Retrieve a context entry by ID at progressive detail level (L0 Index, L1 Summary, L2 Technical, L3 Source, L4 Extended).",
+    {
+      context_id: z.string().min(1),
+      level: RetrievalLevelEnum.default("L2"),
+      repo_root: z.string().optional(),
+    },
+    async ({ context_id, level, repo_root }) => {
+      const entry = engine.db.prepare("SELECT * FROM context_entries WHERE id = ?").get(context_id) as
+        | ContextEntryRow
+        | undefined;
+      if (!entry) return { isError: true, content: [{ type: "text", text: `Context not found: ${context_id}` }] };
+      return jsonResult(formatContextAtLevel(engine, entry, level, repo_root));
+    }
+  );
+
+  server.tool(
+    "update_context",
+    "Revise an existing context entry, bump its version, and record a version history snapshot.",
+    {
+      context_id: z.string().min(1),
+      title: z.string().optional(),
+      description: z.string().optional(),
+      why_it_matters: z.string().optional(),
+      limitations: z.array(z.string()).optional(),
+      considerations: z.array(z.string()).optional(),
+      file_path: z.string().nullable().optional(),
+      symbol: z.string().nullable().optional(),
+      symbol_type: z.string().nullable().optional(),
+      start_line: z.number().int().min(1).nullable().optional(),
+      end_line: z.number().int().min(1).nullable().optional(),
+      language: z.string().nullable().optional(),
+      status: z.enum(["current", "stale", "orphaned", "unverified"]).optional(),
+      changed_by: z.string().nullable().optional(),
+      change_reason: z.string().optional(),
+      repo_root: z.string().nullable().optional(),
+    },
+    async ({ context_id, ...patch }) => {
+      const updated = updateContextEntry(engine, context_id, patch);
+      return jsonResult(formatContextAtLevel(engine, updated, "L2", patch.repo_root));
+    }
+  );
+
+  server.tool(
+    "list_contexts",
+    "Browse registered context entries for a project, optionally filtered by type or status at progressive level (default L0 Index).",
+    {
+      project_id: z.string().min(1),
+      context_type: ContextTypeEnum.optional(),
+      status: z.enum(["current", "stale", "orphaned", "unverified"]).optional(),
+      level: RetrievalLevelEnum.default("L0"),
+      repo_root: z.string().optional(),
+    },
+    async ({ project_id, context_type, status, level, repo_root }) => {
+      const clauses = ["project_id = ?"];
+      const params: string[] = [project_id];
+      if (context_type) {
+        clauses.push("context_type = ?");
+        params.push(context_type);
+      }
+      if (status) {
+        clauses.push("status = ?");
+        params.push(status);
+      }
+      const rows = engine.db
+        .prepare(`SELECT * FROM context_entries WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC`)
+        .all(...params) as unknown as ContextEntryRow[];
+      return jsonResult({
+        project_id,
+        count: rows.length,
+        contexts: rows.map((r) => formatContextAtLevel(engine, r, level, repo_root)),
+      });
+    }
+  );
+
+  server.tool(
+    "search_context_registry",
+    "Search Context Registry descriptions, titles, symbols, and file paths.",
+    {
+      project_id: z.string().min(1),
+      query: z.string().min(1),
+      level: RetrievalLevelEnum.default("L1"),
+    },
+    async ({ project_id, query, level }) => {
+      const like = `%${query}%`;
+      const rows = engine.db
+        .prepare(
+          `SELECT * FROM context_entries
+           WHERE project_id = ?
+             AND (title LIKE ? OR description LIKE ? OR why_it_matters LIKE ? OR symbol LIKE ? OR file_path LIKE ?)
+           ORDER BY updated_at DESC LIMIT 30`
+        )
+        .all(project_id, like, like, like, like, like) as unknown as ContextEntryRow[];
+      return jsonResult({
+        query,
+        count: rows.length,
+        contexts: rows.map((r) => formatContextAtLevel(engine, r, level)),
+      });
+    }
+  );
+
+  server.tool(
+    "link_context",
+    "Establish a directed knowledge-graph relationship between two context entries.",
+    {
+      project_id: z.string().min(1),
+      from_context_id: z.string().min(1),
+      to_context_id: z.string().min(1),
+      relationship: z.enum(["depends_on", "called_by", "used_by", "covered_by", "extends", "implements", "related_to"]),
+      description: z.string().default(""),
+    },
+    async ({ project_id, from_context_id, to_context_id, relationship, description }) => {
+      const id = `cl_${randomUUID().slice(0, 8)}`;
+      const now = new Date().toISOString();
+      engine.db
+        .prepare(
+          `INSERT INTO context_links (id, project_id, from_context_id, to_context_id, relationship, description, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(id, project_id, from_context_id, to_context_id, relationship, description, now);
+      return jsonResult({ id, project_id, from_context_id, to_context_id, relationship, description, created_at: now });
+    }
+  );
+
+  server.tool(
+    "get_context_history",
+    "Retrieve previous versions of a context entry.",
+    { context_id: z.string().min(1) },
+    async ({ context_id }) => {
+      const versions = engine.db
+        .prepare("SELECT * FROM context_versions WHERE context_id = ? ORDER BY version DESC")
+        .all(context_id);
+      return jsonResult({ context_id, versions });
+    }
+  );
+
+  server.tool(
+    "validate_context",
+    "Verify that a context entry's file/line/symbol references remain accurate and automatically relocate shifted line numbers when unambiguous.",
+    {
+      context_id: z.string().min(1),
+      repo_root: z.string().optional(),
+    },
+    async ({ context_id, repo_root }) => {
+      return jsonResult(validateContextEntry(engine, context_id, repo_root));
+    }
+  );
+
+  server.tool(
+    "get_context_source",
+    "Retrieve the exact referenced source section (L3) for a context entry.",
+    {
+      context_id: z.string().min(1),
+      repo_root: z.string().optional(),
+    },
+    async ({ context_id, repo_root }) => {
+      const entry = engine.db.prepare("SELECT * FROM context_entries WHERE id = ?").get(context_id) as
+        | ContextEntryRow
+        | undefined;
+      if (!entry) return { isError: true, content: [{ type: "text", text: `Context not found: ${context_id}` }] };
+      return jsonResult(formatContextAtLevel(engine, entry, "L3", repo_root));
+    }
+  );
+
+  server.tool(
+    "get_context_dependents",
+    "Identify potentially affected context entries and tasks that reference or depend on a context entry.",
+    { context_id: z.string().min(1) },
+    async ({ context_id }) => {
+      const incomingLinks = engine.db
+        .prepare("SELECT * FROM context_links WHERE to_context_id = ? OR from_context_id = ?")
+        .all(context_id, context_id);
+      const dependentTasks = engine.db
+        .prepare(
+          `SELECT t.id, t.title, t.status, r.access_mode, r.instructions
+           FROM task_context_refs r
+           JOIN tasks t ON t.id = r.task_id
+           WHERE r.context_id = ?`
+        )
+        .all(context_id);
+      return jsonResult({ context_id, links: incomingLinks, dependent_tasks: dependentTasks });
+    }
+  );
+
+  server.tool(
+    "attach_task_context",
+    "Attach a context entry to a task with task-specific access mode (modify/extend/read_only/reference) and instructions.",
+    {
+      project_id: z.string().min(1),
+      task_id: z.string().min(1),
+      context_id: z.string().min(1),
+      access_mode: z.enum(["modify", "extend", "read_only", "reference"]).default("reference"),
+      instructions: z.string().default(""),
+    },
+    async ({ project_id, task_id, context_id, access_mode, instructions }) => {
+      const now = new Date().toISOString();
+      const id = `tcr_${randomUUID().slice(0, 8)}`;
+      engine.db
+        .prepare(
+          `INSERT INTO task_context_refs (id, project_id, task_id, context_id, access_mode, instructions, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(task_id, context_id) DO UPDATE SET
+             access_mode = excluded.access_mode,
+             instructions = excluded.instructions,
+             updated_at = excluded.updated_at`
+        )
+        .run(id, project_id, task_id, context_id, access_mode, instructions, now, now);
+      return jsonResult({ task_id, context_id, access_mode, instructions, updated_at: now });
+    }
+  );
+
+  server.tool(
+    "detach_task_context",
+    "Remove a context reference from a task.",
+    {
+      task_id: z.string().min(1),
+      context_id: z.string().min(1),
+    },
+    async ({ task_id, context_id }) => {
+      const res = engine.db
+        .prepare("DELETE FROM task_context_refs WHERE task_id = ? AND context_id = ?")
+        .run(task_id, context_id);
+      return jsonResult({ task_id, context_id, removed: res.changes > 0 });
+    }
+  );
+
+  server.tool(
+    "preview_task_context",
+    "Preview the exact attached contexts and per-task instructions an agent will receive at a given retrieval level.",
+    {
+      task_id: z.string().min(1),
+      level: RetrievalLevelEnum.default("L2"),
+      repo_root: z.string().optional(),
+    },
+    async ({ task_id, level, repo_root }) => {
+      const refs = engine.db
+        .prepare("SELECT * FROM task_context_refs WHERE task_id = ? ORDER BY created_at ASC")
+        .all(task_id) as Array<Record<string, unknown>>;
+      const items = refs.map((r) => {
+        const entry = engine.db
+          .prepare("SELECT * FROM context_entries WHERE id = ?")
+          .get(String(r.context_id)) as ContextEntryRow | undefined;
+        return {
+          context_id: r.context_id,
+          access_mode: r.access_mode,
+          instructions: r.instructions,
+          context: entry ? formatContextAtLevel(engine, entry, level, repo_root) : null,
+        };
+      });
+      return jsonResult({ task_id, level, attached_contexts: items });
+    }
+  );
+
+  server.tool(
+    "validate_task_context",
+    "Detect missing, stale, or orphaned context references attached to a task.",
+    {
+      task_id: z.string().min(1),
+      repo_root: z.string().optional(),
+    },
+    async ({ task_id, repo_root }) => {
+      const refs = engine.db
+        .prepare("SELECT * FROM task_context_refs WHERE task_id = ?")
+        .all(task_id) as Array<Record<string, unknown>>;
+      const results = refs.map((r) => {
+        const cid = String(r.context_id);
+        const entry = engine.db.prepare("SELECT * FROM context_entries WHERE id = ?").get(cid) as
+          | ContextEntryRow
+          | undefined;
+        if (!entry) return { context_id: cid, status: "missing", action: "context_entry_not_found" };
+        return validateContextEntry(engine, cid, repo_root);
+      });
+      const hasIssues = results.some((r) => r.status !== "current");
+      return jsonResult({ task_id, valid: !hasIssues, results });
     }
   );
 
