@@ -934,6 +934,9 @@ export class TrailheadEngine {
       estimated_effort: row.estimated_effort as number | null,
       actual_effort: row.actual_effort as number | null,
       revision: row.revision as number,
+      assigned_agent: (row.assigned_agent as string | null) ?? null,
+      reviewer_agent: (row.reviewer_agent as string | null) ?? null,
+      dispatch_state: (row.dispatch_state as string | undefined) ?? "unassigned",
       created_at: row.created_at as string,
       updated_at: row.updated_at as string,
     };
@@ -1064,6 +1067,9 @@ export class TrailheadEngine {
       estimated_effort: row.estimated_effort as number | null,
       actual_effort: row.actual_effort as number | null,
       revision: row.revision as number,
+      assigned_agent: (row.assigned_agent as string | null) ?? null,
+      reviewer_agent: (row.reviewer_agent as string | null) ?? null,
+      dispatch_state: (row.dispatch_state as string | undefined) ?? "unassigned",
       created_at: row.created_at as string,
       updated_at: row.updated_at as string,
     }));
