@@ -56,6 +56,10 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
   const instanceId = randomUUID();
   const sseClients = new Set<ServerResponse>();
   const mcpTransports = new Map<string, StreamableHTTPServerTransport>();
+  const mcpClients = new Map<
+    string,
+    { sessionId: string; agentId: string; app: string | null; connectedAt: string; lastSeenAt: string }
+  >();
 
   const broadcastEvent = (type: string, projectId: string) => {
     const payload = `data: ${JSON.stringify({ type, project_id: projectId, ts: new Date().toISOString() })}\n\n`;
@@ -103,6 +107,16 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
           (req.headers["x-trailhead-app"] as string | undefined) ??
           (req.headers["app"] as string | undefined);
 
+        if (headerAgent) {
+          const now = new Date().toISOString();
+          engine.db
+            .prepare(
+              `INSERT OR IGNORE INTO agent_availability (agent_id, provider, model, availability_status, is_local, updated_at)
+               VALUES (?, ?, ?, 'available', 0, ?)`
+            )
+            .run(headerAgent, headerApp ?? headerAgent, "unknown", now);
+        }
+
         if (req.method === "POST") {
           const body = await readJsonBody(req);
           let transport = sessionId ? mcpTransports.get(sessionId) : undefined;
@@ -112,11 +126,20 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
               sessionIdGenerator: () => randomUUID(),
               onsessioninitialized: (sid) => {
                 mcpTransports.set(sid, transport!);
+                const now = new Date().toISOString();
+                mcpClients.set(sid, {
+                  sessionId: sid,
+                  agentId: headerAgent ?? "mcp-client",
+                  app: headerApp ?? null,
+                  connectedAt: now,
+                  lastSeenAt: now,
+                });
               },
             });
             transport.onclose = () => {
               if (transport?.sessionId) {
                 mcpTransports.delete(transport.sessionId);
+                mcpClients.delete(transport.sessionId);
               }
             };
             const mcpServer = createTrailheadMcpServer(engine);
@@ -124,6 +147,14 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
           } else if (!transport) {
             sendJson(res, 400, { error: "Invalid or missing mcp-session-id" });
             return;
+          } else if (sessionId) {
+            const client = mcpClients.get(sessionId);
+            if (client) {
+              client.lastSeenAt = new Date().toISOString();
+              if (headerAgent && client.agentId === "mcp-client") {
+                client.agentId = headerAgent;
+              }
+            }
           }
 
           await transport.handleRequest(req, res, body);
@@ -275,6 +306,20 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
           .prepare("SELECT * FROM agent_breakpoints WHERE project_id = ? ORDER BY created_at DESC LIMIT 20")
           .all(projectId);
 
+        const dbActiveSessions = engine.listActiveSessions(projectId);
+        const activeAgentIds = new Set(dbActiveSessions.map((s) => String(s.agent_id)));
+        const connectedHttpAgents = Array.from(mcpClients.values())
+          .filter((c) => !activeAgentIds.has(c.agentId))
+          .map((c) => ({
+            session_id: `mcp_${c.sessionId.slice(0, 8)}`,
+            agent_id: c.agentId,
+            provider: c.app ?? c.agentId,
+            model: "Streamable HTTP",
+            lane_id: "MCP Connected",
+            started_at: c.connectedAt,
+            status: "active",
+          }));
+
         sendJson(res, 200, {
           project,
           current_rule: engine.getCurrentRule(projectId),
@@ -283,7 +328,7 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
           effort: computeEffortMetrics(engine, projectId),
           lanes,
           tasks: engine.listTasks(projectId),
-          active_sessions: engine.listActiveSessions(projectId),
+          active_sessions: [...dbActiveSessions, ...connectedHttpAgents],
           agent_availability,
           breakpoints,
           memories: engine.listActiveMemories(projectId),
