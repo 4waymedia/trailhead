@@ -48,11 +48,11 @@ export function exportAiFiles(
 
   const mcpUsage = [
     "### Trailhead MCP Usage",
-    "- Call `list_projects` (or `get_agent_instructions`) first to discover existing project IDs and workflow rules.",
-    "- Call `get_project_state` and `get_work_context` before starting any task to retrieve mandatory rules and failed attempts.",
-    "- Register your session with `start_session` and call `acquire_claim` before modifying files.",
-    "- Classify all new tasks with orthogonal `task_type` and `scope_origin` (or structure builds via `create_pipeline` + `add_pipeline_step`).",
-    "- Record failed approaches with `record_attempt` and test evidence with `record_test_run`.",
+    "- **0. First Call:** Call `trailhead_setup` (or `list_projects` + `get_agent_instructions`) on connect.",
+    "- **1. Session Recovery:** Check `active_sessions` in `get_project_state` before calling `start_session` to avoid duplicate sessions.",
+    "- **2. Context Per Task:** Call `get_work_context(project_id, task_id)` before EACH task to load mandatory rules and failed attempts.",
+    "- **3. Plan & Claim:** Decompose builds via `create_pipeline` + `add_pipeline_step` (3–6 steps/stage, pairing `step` with `shell_check`/`validation` and `human_gate`). Call `acquire_claim` with exact resource paths + `expires_at` TTL before editing, and `release_claim` when done.",
+    "- **4. Verify & Hand Off:** Keep implementation (`status: 'review'`) distinct from verified (`record_test_run` + `verification: 'passed'`). Log failures with `record_attempt` and transfer via `compact_chat_context` + `handoff_session`.",
   ].join("\n");
 
   const claudeManaged = [
