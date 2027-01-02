@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { TrailheadEngine } from "../engine/TrailheadEngine.js";
+import { SUBSCRIPTION_USAGE_POLICY_MARKDOWN } from "../policy/UsagePolicy.js";
 import { generateReport } from "../reports/ReportEngine.js";
 
 const START_MARKER = "<!-- TRAILHEAD:START -->";
@@ -53,6 +54,8 @@ export function exportAiFiles(
     "- Register your session with `start_session` and call `acquire_claim` before modifying files.",
     "- Classify all new tasks with orthogonal `task_type` and `scope_origin` (or structure builds via `create_pipeline` + `add_pipeline_step`).",
     "- Record failed approaches with `record_attempt` and test evidence with `record_test_run`.",
+    "",
+    SUBSCRIPTION_USAGE_POLICY_MARKDOWN,
   ].join("\n");
 
   const claudeManaged = [

@@ -7,16 +7,20 @@ import {
   DiscoverySourceSchema,
   MemoryAuthoritySchema,
   MemoryKindSchema,
+  MIN_REMAINING_BUDGET_PCT,
   PipelineStepKindSchema,
   PipelineStepStatusSchema,
   PrioritySchema,
   RunningContextSchema,
+  SUBSCRIPTION_USAGE_POLICY_MARKDOWN,
   ScopeOriginSchema,
   TaskStatusSchema,
   TaskTypeSchema,
   TrailheadEngine,
   VerificationStatusSchema,
   addPipelineStep,
+  evaluateMultiWindowUsagePolicy,
+  evaluateUsagePolicy,
   compactRunningContext,
   compareCheckpoints,
   compileWorkContext,
@@ -50,6 +54,8 @@ export const AGENT_INITIALIZATION_GUIDE = [
   "3. REGISTER SESSION: Call `start_session` with your `agent_id`, `provider`, `model`, `lane_id`, and `git_branch` (or pass them to `trailhead_setup`).",
   "4. PLAN & CLAIM: For builds, use `create_pipeline` + `add_pipeline_step` (follow `plan_build_pipeline` prompt). For tasks, use `create_task` with orthogonal `task_type` and `scope_origin`. Call `acquire_claim` before editing files.",
   "5. RECORD & HAND OFF: Log failures with `record_attempt`, log tests with `record_test_run`, update tasks with `update_task`, release claims with `release_claim`, and end/transfer with `compact_chat_context` + `handoff_session` or `end_session`.",
+  "",
+  SUBSCRIPTION_USAGE_POLICY_MARKDOWN,
 ].join("\n");
 
 export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
@@ -1309,26 +1315,59 @@ export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
 
   server.tool(
     "set_agent_availability",
-    "Record or update an agent's remaining budget, availability status, and fallback chain.",
+    "Record or update an agent's remaining budget, multi-window usage (hourly/rolling/daily/weekly), reset time, availability status, and fallback chain.",
     {
       agent_id: z.string().min(1),
       provider: z.string().min(1),
       model: z.string().min(1),
       remaining_budget_pct: z.number().int().min(0).max(100).nullable().default(null),
+      hourly_usage_pct: z.number().int().min(0).max(100).nullable().default(null),
+      rolling_usage_pct: z.number().int().min(0).max(100).nullable().default(null),
+      daily_usage_pct: z.number().int().min(0).max(100).nullable().default(null),
+      weekly_usage_pct: z.number().int().min(0).max(100).nullable().default(null),
+      reset_at: z.string().nullable().default(null),
       availability_status: z.enum(["available", "limited", "exhausted", "offline"]).default("available"),
       fallback_agent_id: z.string().nullable().default(null),
       is_local: z.boolean().default(false),
     },
     async (args) => {
       const now = new Date().toISOString();
+      const usagePolicy = evaluateMultiWindowUsagePolicy(
+        args.remaining_budget_pct,
+        {
+          hourly_usage_pct: args.hourly_usage_pct,
+          rolling_usage_pct: args.rolling_usage_pct,
+          daily_usage_pct: args.daily_usage_pct,
+          weekly_usage_pct: args.weekly_usage_pct,
+        },
+        args.is_local
+      );
+      let effectiveStatus = args.availability_status;
+      if (usagePolicy.must_suspend && effectiveStatus !== "offline") {
+        effectiveStatus = "exhausted";
+      } else if (
+        (usagePolicy.band === "conserve" || usagePolicy.band === "breakpoint" || usagePolicy.band === "wind_down") &&
+        effectiveStatus === "available"
+      ) {
+        effectiveStatus = "limited";
+      }
       engine.db
         .prepare(
-          `INSERT INTO agent_availability (agent_id, provider, model, remaining_budget_pct, availability_status, fallback_agent_id, is_local, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO agent_availability (
+             agent_id, provider, model, remaining_budget_pct,
+             hourly_usage_pct, rolling_usage_pct, daily_usage_pct, weekly_usage_pct, reset_at,
+             availability_status, fallback_agent_id, is_local, updated_at
+           )
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(agent_id) DO UPDATE SET
              provider = excluded.provider,
              model = excluded.model,
              remaining_budget_pct = excluded.remaining_budget_pct,
+             hourly_usage_pct = COALESCE(excluded.hourly_usage_pct, agent_availability.hourly_usage_pct),
+             rolling_usage_pct = COALESCE(excluded.rolling_usage_pct, agent_availability.rolling_usage_pct),
+             daily_usage_pct = COALESCE(excluded.daily_usage_pct, agent_availability.daily_usage_pct),
+             weekly_usage_pct = COALESCE(excluded.weekly_usage_pct, agent_availability.weekly_usage_pct),
+             reset_at = COALESCE(excluded.reset_at, agent_availability.reset_at),
              availability_status = excluded.availability_status,
              fallback_agent_id = excluded.fallback_agent_id,
              is_local = excluded.is_local,
@@ -1339,22 +1378,42 @@ export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
           args.provider,
           args.model,
           args.remaining_budget_pct,
-          args.availability_status,
+          args.hourly_usage_pct,
+          args.rolling_usage_pct,
+          args.daily_usage_pct,
+          args.weekly_usage_pct,
+          args.reset_at,
+          effectiveStatus,
           args.fallback_agent_id,
           args.is_local ? 1 : 0,
           now
         );
-      return jsonResult({ status: "updated", ...args, updated_at: now });
+      return jsonResult({
+        status: "updated",
+        ...args,
+        availability_status: effectiveStatus,
+        usage_policy: usagePolicy,
+        updated_at: now,
+      });
     }
   );
 
   server.tool(
     "get_agent_availability",
-    "Retrieve availability, remaining budgets, and fallback chains for all registered agents.",
+    "Retrieve availability, remaining budgets, 98% hard ceiling policy band, and fallback chains for all registered agents.",
     {},
     async () => {
-      const agents = engine.db.prepare("SELECT * FROM agent_availability ORDER BY is_local ASC, agent_id ASC").all();
-      return jsonResult({ agents });
+      const rows = engine.db
+        .prepare("SELECT * FROM agent_availability ORDER BY is_local ASC, agent_id ASC")
+        .all() as Array<Record<string, unknown>>;
+      const agents = rows.map((row) => ({
+        ...row,
+        usage_policy: evaluateUsagePolicy(
+          (row.remaining_budget_pct as number | null) ?? null,
+          Boolean(row.is_local)
+        ),
+      }));
+      return jsonResult({ hard_usage_ceiling_pct: 98, agents });
     }
   );
 
@@ -1455,33 +1514,64 @@ export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
 
   server.tool(
     "find_eligible_agent",
-    "Find the next qualified available agent following fallback chains and minimum budget threshold.",
+    "Find the next qualified available agent following fallback chains, minimum budget threshold, and the 98% hard usage ceiling.",
     {
       current_agent_id: z.string().optional(),
       min_budget_pct: z.number().int().min(0).max(100).default(10),
     },
     async ({ current_agent_id, min_budget_pct }) => {
+      const effectiveMinRemaining = Math.max(min_budget_pct, MIN_REMAINING_BUDGET_PCT + 1);
       if (current_agent_id) {
         const cur = engine.db
           .prepare("SELECT fallback_agent_id FROM agent_availability WHERE agent_id = ?")
           .get(current_agent_id) as { fallback_agent_id: string | null } | undefined;
         if (cur?.fallback_agent_id) {
           const fb = engine.db
-            .prepare("SELECT * FROM agent_availability WHERE agent_id = ? AND availability_status != 'exhausted' AND availability_status != 'offline'")
-            .get(cur.fallback_agent_id);
-          if (fb) return jsonResult({ eligible_agent: fb, via: "fallback_chain" });
+            .prepare(
+              `SELECT * FROM agent_availability
+               WHERE agent_id = ?
+                 AND availability_status IN ('available', 'limited')
+                 AND (is_local = 1 OR remaining_budget_pct IS NULL OR remaining_budget_pct >= ?)`
+            )
+            .get(cur.fallback_agent_id, effectiveMinRemaining) as Record<string, unknown> | undefined;
+          if (fb) {
+            return jsonResult({
+              eligible_agent: {
+                ...fb,
+                usage_policy: evaluateUsagePolicy(
+                  (fb.remaining_budget_pct as number | null) ?? null,
+                  Boolean(fb.is_local)
+                ),
+              },
+              via: "fallback_chain",
+            });
+          }
         }
       }
       const candidate = engine.db
         .prepare(
           `SELECT * FROM agent_availability
            WHERE availability_status IN ('available', 'limited')
+             AND (? IS NULL OR agent_id != ?)
              AND (is_local = 1 OR remaining_budget_pct IS NULL OR remaining_budget_pct >= ?)
            ORDER BY is_local ASC, COALESCE(remaining_budget_pct, 100) DESC
            LIMIT 1`
         )
-        .get(min_budget_pct);
-      return jsonResult({ eligible_agent: candidate ?? null, via: "budget_scan" });
+        .get(current_agent_id ?? null, current_agent_id ?? null, effectiveMinRemaining) as
+        | Record<string, unknown>
+        | undefined;
+      return jsonResult({
+        eligible_agent: candidate
+          ? {
+              ...candidate,
+              usage_policy: evaluateUsagePolicy(
+                (candidate.remaining_budget_pct as number | null) ?? null,
+                Boolean(candidate.is_local)
+              ),
+            }
+          : null,
+        via: "budget_scan",
+      });
     }
   );
 
@@ -1577,6 +1667,251 @@ export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
         .prepare("SELECT * FROM task_handoffs WHERE task_id = ? ORDER BY created_at ASC")
         .all(task_id);
       return jsonResult({ task_id, handoffs });
+    }
+  );
+
+  server.tool(
+    "get_usage_budget",
+    "Retrieve subscription consumption across all windows (hourly, rolling, daily, weekly), reset time, and 98% ceiling policy for an agent (or all agents).",
+    { agent_id: z.string().optional() },
+    async ({ agent_id }) => {
+      const rows = agent_id
+        ? (engine.db.prepare("SELECT * FROM agent_availability WHERE agent_id = ?").all(agent_id) as Array<
+            Record<string, unknown>
+          >)
+        : (engine.db
+            .prepare("SELECT * FROM agent_availability ORDER BY is_local ASC, agent_id ASC")
+            .all() as Array<Record<string, unknown>>);
+      const budgets = rows.map((row) => ({
+        ...row,
+        usage_policy: evaluateMultiWindowUsagePolicy(
+          (row.remaining_budget_pct as number | null) ?? null,
+          {
+            hourly_usage_pct: (row.hourly_usage_pct as number | null) ?? null,
+            rolling_usage_pct: (row.rolling_usage_pct as number | null) ?? null,
+            daily_usage_pct: (row.daily_usage_pct as number | null) ?? null,
+            weekly_usage_pct: (row.weekly_usage_pct as number | null) ?? null,
+          },
+          Boolean(row.is_local)
+        ),
+      }));
+      return jsonResult({ hard_usage_ceiling_pct: 98, budgets });
+    }
+  );
+
+  server.tool(
+    "estimate_task_cost",
+    "Estimate upcoming work against remaining capacity across all usage windows and recommend whether to proceed, set a safe breakpoint, or hand off.",
+    {
+      agent_id: z.string().min(1),
+      estimated_cost_pct: z.number().min(0).max(100),
+      task_size: z.enum(["small", "medium", "large"]).default("medium"),
+    },
+    async ({ agent_id, estimated_cost_pct, task_size }) => {
+      const row = engine.db.prepare("SELECT * FROM agent_availability WHERE agent_id = ?").get(agent_id) as
+        | Record<string, unknown>
+        | undefined;
+      if (!row) {
+        return jsonResult({
+          agent_id,
+          can_proceed: true,
+          recommendation: "no_budget_recorded_proceed_with_checkpoints",
+          estimated_cost_pct,
+        });
+      }
+      const policy = evaluateMultiWindowUsagePolicy(
+        (row.remaining_budget_pct as number | null) ?? null,
+        {
+          hourly_usage_pct: (row.hourly_usage_pct as number | null) ?? null,
+          rolling_usage_pct: (row.rolling_usage_pct as number | null) ?? null,
+          daily_usage_pct: (row.daily_usage_pct as number | null) ?? null,
+          weekly_usage_pct: (row.weekly_usage_pct as number | null) ?? null,
+        },
+        Boolean(row.is_local)
+      );
+      const projectedUsage = policy.usage_pct !== null ? policy.usage_pct + estimated_cost_pct : null;
+      const exceedsCeiling = projectedUsage !== null && projectedUsage >= 98;
+      const blockedLarge = task_size === "large" && !policy.allow_large_tasks;
+      const canProceed = !policy.must_suspend && !exceedsCeiling && !blockedLarge && policy.allow_new_tasks;
+      return jsonResult({
+        agent_id,
+        task_size,
+        estimated_cost_pct,
+        current_usage_pct: policy.usage_pct,
+        projected_usage_pct: projectedUsage,
+        governing_window: policy.governing_window,
+        policy_band: policy.band,
+        can_proceed: canProceed,
+        recommendation: policy.must_suspend
+          ? "suspend_immediately"
+          : exceedsCeiling || !policy.allow_new_tasks
+            ? "choose_safe_breakpoint_and_handoff"
+            : blockedLarge
+              ? "split_or_defer_large_task"
+              : "proceed",
+      });
+    }
+  );
+
+  server.tool(
+    "create_breakpoint",
+    "Save a structured continuation record (soft agent-initiated or hard Trailhead-enforced breakpoint) and update the living task cursor.",
+    {
+      project_id: z.string().min(1),
+      task_id: z.string().min(1),
+      agent_id: z.string().min(1),
+      breakpoint_type: z.enum(["soft", "hard"]).default("soft"),
+      reason: z.string().min(1),
+      usage_at_suspension: z.number().min(0).max(100).nullable().default(null),
+      completed_summary: z.string().default(""),
+      last_worked_section: z.string().min(1),
+      last_modified_file: z.string().nullable().default(null),
+      working_state: z.string().default(""),
+      next_action: z.string().min(1),
+      failed_approaches: z.array(z.string()).default([]),
+      remaining_acceptance_checks: z.number().int().min(0).default(0),
+      recommended_replacement: z.string().nullable().default(null),
+      reset_at: z.string().nullable().default(null),
+      checkpoint_id: z.string().nullable().default(null),
+    },
+    async (args) => {
+      const now = new Date().toISOString();
+      const id = `bp_${randomUUID().slice(0, 8)}`;
+      engine.db
+        .prepare(
+          `INSERT INTO agent_breakpoints (
+             id, project_id, task_id, agent_id, breakpoint_type, reason, usage_at_suspension,
+             completed_summary, last_worked_section, last_modified_file, working_state, next_action,
+             failed_approaches_json, remaining_acceptance_checks, recommended_replacement,
+             reset_at, checkpoint_id, status, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`
+        )
+        .run(
+          id,
+          args.project_id,
+          args.task_id,
+          args.agent_id,
+          args.breakpoint_type,
+          args.reason,
+          args.usage_at_suspension,
+          args.completed_summary,
+          args.last_worked_section,
+          args.last_modified_file,
+          args.working_state,
+          args.next_action,
+          JSON.stringify(args.failed_approaches),
+          args.remaining_acceptance_checks,
+          args.recommended_replacement,
+          args.reset_at,
+          args.checkpoint_id,
+          now
+        );
+
+      engine.db
+        .prepare(
+          `UPDATE tasks SET
+             last_worked_section = ?,
+             current_file = COALESCE(?, current_file),
+             next_action = ?,
+             updated_at = ?
+           WHERE id = ?`
+        )
+        .run(args.last_worked_section, args.last_modified_file, args.next_action, now, args.task_id);
+
+      return jsonResult({ breakpoint_id: id, status: "active", created_at: now, ...args });
+    }
+  );
+
+  server.tool(
+    "get_breakpoint",
+    "Retrieve continuation instructions for a breakpoint by ID or the latest active breakpoint for a task.",
+    {
+      breakpoint_id: z.string().optional(),
+      task_id: z.string().optional(),
+    },
+    async ({ breakpoint_id, task_id }) => {
+      const row = breakpoint_id
+        ? engine.db.prepare("SELECT * FROM agent_breakpoints WHERE id = ?").get(breakpoint_id)
+        : task_id
+          ? engine.db
+              .prepare("SELECT * FROM agent_breakpoints WHERE task_id = ? ORDER BY created_at DESC LIMIT 1")
+              .get(task_id)
+          : null;
+      if (!row) {
+        return { isError: true, content: [{ type: "text", text: "Breakpoint not found (provide breakpoint_id or task_id)." }] };
+      }
+      return jsonResult({ breakpoint: row });
+    }
+  );
+
+  server.tool(
+    "suspend_agent",
+    "Enforce suspension on an agent (98% ceiling or voluntary soft breakpoint), mark it exhausted, and release its active claims.",
+    {
+      project_id: z.string().min(1),
+      agent_id: z.string().min(1),
+      reason: z.string().default("98% subscription usage ceiling reached"),
+      reset_at: z.string().nullable().default(null),
+    },
+    async ({ project_id, agent_id, reason, reset_at }) => {
+      const now = new Date().toISOString();
+      engine.db
+        .prepare(
+          `UPDATE agent_availability
+           SET availability_status = 'exhausted', reset_at = COALESCE(?, reset_at), updated_at = ?
+           WHERE agent_id = ?`
+        )
+        .run(reset_at, now, agent_id);
+      const released = engine.db
+        .prepare("UPDATE work_claims SET status = 'released' WHERE project_id = ? AND agent_id = ? AND status = 'active'")
+        .run(project_id, agent_id);
+      return jsonResult({
+        status: "suspended",
+        agent_id,
+        project_id,
+        reason,
+        reset_at,
+        claims_released: released.changes,
+        suspended_at: now,
+      });
+    }
+  );
+
+  server.tool(
+    "resume_from_breakpoint",
+    "Restore work from a saved breakpoint, assign the resuming agent, mark the breakpoint resumed, and return full continuation context.",
+    {
+      breakpoint_id: z.string().min(1),
+      resuming_agent: z.string().min(1),
+    },
+    async ({ breakpoint_id, resuming_agent }) => {
+      const bp = engine.db.prepare("SELECT * FROM agent_breakpoints WHERE id = ?").get(breakpoint_id) as
+        | Record<string, unknown>
+        | undefined;
+      if (!bp) return { isError: true, content: [{ type: "text", text: `Breakpoint not found: ${breakpoint_id}` }] };
+
+      const now = new Date().toISOString();
+      engine.db
+        .prepare("UPDATE agent_breakpoints SET status = 'resumed', resumed_at = ? WHERE id = ?")
+        .run(now, breakpoint_id);
+      engine.db
+        .prepare("UPDATE tasks SET assigned_agent = ?, dispatch_state = 'in_progress', updated_at = ? WHERE id = ?")
+        .run(resuming_agent, now, String(bp.task_id));
+
+      const taskRow = engine.db.prepare("SELECT * FROM tasks WHERE id = ?").get(String(bp.task_id));
+      const latestCheckpoint = bp.checkpoint_id
+        ? engine.db.prepare("SELECT * FROM checkpoints WHERE checkpoint_id = ?").get(String(bp.checkpoint_id))
+        : engine.db
+            .prepare("SELECT * FROM checkpoints WHERE project_id = ? ORDER BY created_at DESC LIMIT 1")
+            .get(String(bp.project_id));
+
+      return jsonResult({
+        resumed_at: now,
+        resuming_agent,
+        breakpoint: { ...bp, status: "resumed", resumed_at: now },
+        task: taskRow,
+        checkpoint: latestCheckpoint ?? null,
+      });
     }
   );
 

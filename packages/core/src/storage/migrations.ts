@@ -396,6 +396,40 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 5,
+    name: "agent_breakpoints_and_windows",
+    sql: `
+      ALTER TABLE agent_availability ADD COLUMN hourly_usage_pct INTEGER;
+      ALTER TABLE agent_availability ADD COLUMN rolling_usage_pct INTEGER;
+      ALTER TABLE agent_availability ADD COLUMN daily_usage_pct INTEGER;
+      ALTER TABLE agent_availability ADD COLUMN weekly_usage_pct INTEGER;
+      ALTER TABLE agent_availability ADD COLUMN reset_at TEXT;
+
+      CREATE TABLE IF NOT EXISTS agent_breakpoints (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        breakpoint_type TEXT NOT NULL DEFAULT 'soft',
+        reason TEXT NOT NULL,
+        usage_at_suspension REAL,
+        completed_summary TEXT NOT NULL DEFAULT '',
+        last_worked_section TEXT NOT NULL DEFAULT '',
+        last_modified_file TEXT,
+        working_state TEXT NOT NULL DEFAULT '',
+        next_action TEXT NOT NULL DEFAULT '',
+        failed_approaches_json TEXT NOT NULL DEFAULT '[]',
+        remaining_acceptance_checks INTEGER NOT NULL DEFAULT 0,
+        recommended_replacement TEXT,
+        reset_at TEXT,
+        checkpoint_id TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL,
+        resumed_at TEXT
+      );
+    `,
+  },
 ];
 
 export function runTransaction<T>(db: DatabaseSync, fn: () => T): T {
