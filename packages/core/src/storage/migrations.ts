@@ -352,6 +352,50 @@ export const MIGRATIONS: Migration[] = [
         ON permission_grants(project_id, agent_id, external_chat_id, status);
     `,
   },
+  {
+    version: 4,
+    name: "pipeline_roles_and_dispatch_state",
+    sql: `
+      ALTER TABLE pipeline_steps ADD COLUMN reviewer_agent TEXT;
+      ALTER TABLE pipeline_steps ADD COLUMN execution_strategy TEXT NOT NULL DEFAULT 'sequential';
+      ALTER TABLE pipeline_steps ADD COLUMN dispatch_state TEXT NOT NULL DEFAULT 'assigned';
+
+      ALTER TABLE tasks ADD COLUMN assigned_agent TEXT;
+      ALTER TABLE tasks ADD COLUMN reviewer_agent TEXT;
+      ALTER TABLE tasks ADD COLUMN dispatch_state TEXT NOT NULL DEFAULT 'planned';
+      ALTER TABLE tasks ADD COLUMN progress_pct INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE tasks ADD COLUMN last_worked_section TEXT;
+      ALTER TABLE tasks ADD COLUMN current_file TEXT;
+      ALTER TABLE tasks ADD COLUMN current_function TEXT;
+      ALTER TABLE tasks ADD COLUMN next_action TEXT;
+      ALTER TABLE tasks ADD COLUMN remaining_work TEXT;
+      ALTER TABLE tasks ADD COLUMN current_issue TEXT;
+
+      CREATE TABLE IF NOT EXISTS agent_availability (
+        agent_id TEXT PRIMARY KEY,
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        remaining_budget_pct INTEGER,
+        availability_status TEXT NOT NULL DEFAULT 'available',
+        fallback_agent_id TEXT,
+        is_local INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS task_handoffs (
+        handoff_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        from_agent TEXT,
+        to_agent TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        progress_pct INTEGER NOT NULL DEFAULT 0,
+        cursor_json TEXT NOT NULL DEFAULT '{}',
+        checkpoint_id TEXT,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export function runTransaction<T>(db: DatabaseSync, fn: () => T): T {
