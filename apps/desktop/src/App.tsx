@@ -1,3 +1,4 @@
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   Activity,
   AlertCircle,
@@ -241,13 +242,21 @@ export default function App() {
     });
   }, []);
 
-  const handleSaveDbLocation = async () => {
+  const pickFolder = async (title: string): Promise<string | null> => {
+    const inTauri = Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+    if (!inTauri) return null;
+    const selected = await openDialog({ directory: true, multiple: false, title });
+    return typeof selected === "string" ? selected : null;
+  };
+
+  const handleSaveDbLocation = async (explicitDir?: string) => {
     setDbSaveMsg(null);
     const tauriInvoke = (window as unknown as { __TAURI_INTERNALS__?: { invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T> } })
       .__TAURI_INTERNALS__?.invoke;
-    if (!tauriInvoke || !dbDirInput.trim()) return;
+    const targetDir = (explicitDir ?? dbDirInput).trim();
+    if (!tauriInvoke || !targetDir) return;
     try {
-      const updated = await tauriInvoke<string>("set_database_location", { dbDir: dbDirInput.trim() });
+      const updated = await tauriInvoke<string>("set_database_location", { dbDir: targetDir });
       setDbLocation(updated);
       setDbSaveMsg(`Database initialized at ${updated}`);
       setDbDirInput("");
@@ -952,9 +961,22 @@ export default function App() {
                   <input
                     value={dbDirInput}
                     onChange={(e) => setDbDirInput(e.target.value)}
-                    placeholder="Choose database folder (e.g. D:\TrailheadData)"
+                    placeholder="Choose database folder (e.g. E:\Trailhead\database)"
                     className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm"
                   />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const folder = await pickFolder("Select Trailhead Database Folder");
+                      if (folder) {
+                        setDbDirInput(folder);
+                        await handleSaveDbLocation(folder);
+                      }
+                    }}
+                    className="px-3.5 py-2 border border-slate-300 bg-white text-slate-700 rounded-lg text-xs font-medium hover:bg-slate-50"
+                  >
+                    Browse...
+                  </button>
                   <button
                     type="button"
                     onClick={() => void handleSaveDbLocation()}
@@ -1009,12 +1031,24 @@ export default function App() {
               placeholder="Short description"
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
             />
-            <input
-              value={bootDir}
-              onChange={(e) => setBootDir(e.target.value)}
-              placeholder="Optional repo folder (exports CLAUDE.md & .agents/)"
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-            />
+            <div className="flex gap-2">
+              <input
+                value={bootDir}
+                onChange={(e) => setBootDir(e.target.value)}
+                placeholder="Optional repo folder (exports CLAUDE.md & .agents/)"
+                className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const folder = await pickFolder("Select Project Repository Folder");
+                  if (folder) setBootDir(folder);
+                }}
+                className="px-3 py-2 border border-slate-300 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Browse...
+              </button>
+            </div>
             {bootError && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 p-2.5 rounded-lg">{bootError}</div>}
             {bootResult && <div className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 p-2.5 rounded-lg">{bootResult}</div>}
             <div className="flex justify-end gap-2 pt-2">
