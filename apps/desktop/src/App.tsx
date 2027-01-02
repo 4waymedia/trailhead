@@ -75,6 +75,7 @@ export default function App() {
   const [mcpPath, setMcpPath] = useState<string>("packages/mcp/dist/index.js");
   const [dbSaveMsg, setDbSaveMsg] = useState<string | null>(null);
   const [copiedMcp, setCopiedMcp] = useState(false);
+  const [mcpTab, setMcpTab] = useState<"http" | "stdio">("http");
 
   useEffect(() => {
     if (!demoMode) {
@@ -801,28 +802,52 @@ export default function App() {
                 </div>
                 {dbSaveMsg && <div className="text-xs text-blue-700 bg-blue-50 p-2 rounded">{dbSaveMsg}</div>}
                 <div>
-                  <div className="text-xs font-medium text-slate-700 mb-1">MCP Client Config (`mcp.json`)</div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <div className="text-xs font-medium text-slate-700">MCP Client Config (`mcp.json`)</div>
+                    <div className="flex rounded-md border border-slate-200 overflow-hidden text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setMcpTab("http")}
+                        className={`px-2 py-0.5 font-medium ${mcpTab === "http" ? "bg-blue-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}
+                      >
+                        Streamable HTTP
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMcpTab("stdio")}
+                        className={`px-2 py-0.5 font-medium ${mcpTab === "stdio" ? "bg-blue-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}
+                      >
+                        Local stdio
+                      </button>
+                    </div>
+                  </div>
                   <div className="relative">
                     <button
                       type="button"
                       onClick={() => {
-                        const cfg = JSON.stringify(
-                          {
-                            mcpServers: {
-                              trailhead: {
-                                command: "node",
-                                args: [mcpPath],
-                                env: {
-                                  TRAILHEAD_DB: dbLocation || "./trailhead.db",
-                                  TRAILHEAD_DEVICE_ID: "workstation_01",
+                        const cfgObj =
+                          mcpTab === "http"
+                            ? {
+                                mcpServers: {
+                                  trailhead: {
+                                    type: "http",
+                                    url: `${API_BASE}/mcp`,
+                                  },
                                 },
-                              },
-                            },
-                          },
-                          null,
-                          2
-                        );
-                        void navigator.clipboard.writeText(cfg);
+                              }
+                            : {
+                                mcpServers: {
+                                  trailhead: {
+                                    command: "node",
+                                    args: [mcpPath],
+                                    env: {
+                                      TRAILHEAD_DB: dbLocation || "./trailhead.db",
+                                      TRAILHEAD_DEVICE_ID: "workstation_01",
+                                    },
+                                  },
+                                },
+                              };
+                        void navigator.clipboard.writeText(JSON.stringify(cfgObj, null, 2));
                         setCopiedMcp(true);
                         setTimeout(() => setCopiedMcp(false), 1800);
                       }}
@@ -833,18 +858,27 @@ export default function App() {
                     </button>
                     <pre className="text-[11px] bg-slate-900 text-slate-100 p-3 pr-10 rounded-lg overflow-x-auto">
                       {JSON.stringify(
-                        {
-                          mcpServers: {
-                            trailhead: {
-                              command: "node",
-                              args: [mcpPath],
-                              env: {
-                                TRAILHEAD_DB: dbLocation || "./trailhead.db",
-                                TRAILHEAD_DEVICE_ID: "workstation_01",
+                        mcpTab === "http"
+                          ? {
+                              mcpServers: {
+                                trailhead: {
+                                  type: "http",
+                                  url: `${API_BASE}/mcp`,
+                                },
+                              },
+                            }
+                          : {
+                              mcpServers: {
+                                trailhead: {
+                                  command: "node",
+                                  args: [mcpPath],
+                                  env: {
+                                    TRAILHEAD_DB: dbLocation || "./trailhead.db",
+                                    TRAILHEAD_DEVICE_ID: "workstation_01",
+                                  },
+                                },
                               },
                             },
-                          },
-                        },
                         null,
                         2
                       )}
