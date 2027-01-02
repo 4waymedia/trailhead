@@ -35,6 +35,7 @@ import {
   getPipelineWithSteps,
   grantPermission,
   listPermissions,
+  listPipelinesForProject,
   previewPipelineInsertion,
   reorderPipelineSteps,
   revokeAllPermissions,
@@ -55,10 +56,10 @@ export const AGENT_INITIALIZATION_GUIDE = [
   "",
   "0. FIRST CALL: Always call `trailhead_setup` first when connecting. It returns existing projects, setup instructions, and (if `project_id` is provided) project state + work context in one call.",
   "1. DISCOVER OR CREATE: Check the projects returned by `trailhead_setup` (or `list_projects`). Only call `init_project` if the project does not exist.",
-  "2. LOAD CONTEXT: If not already loaded by `trailhead_setup`, call `get_project_state(project_id)` and `get_work_context(project_id, profile='standard', token_budget=8000)`.",
-  "3. REGISTER SESSION: Call `start_session` with your `agent_id`, `provider`, `model`, `lane_id`, and `git_branch` (or pass them to `trailhead_setup`).",
-  "4. PLAN & CLAIM: For builds, use `create_pipeline` + `add_pipeline_step` (follow `plan_build_pipeline` prompt). For tasks, use `create_task` with orthogonal `task_type` and `scope_origin`. Call `acquire_claim` before editing files.",
-  "5. RECORD & HAND OFF: Log failures with `record_attempt`, log tests with `record_test_run`, update tasks with `update_task`, release claims with `release_claim`, and end/transfer with `compact_chat_context` + `handoff_session` or `end_session`.",
+  "2. SESSION RECOVERY: Inspect `active_sessions` in `project_state` before calling `start_session` so you resume or hand off an existing session rather than creating duplicates.",
+  "3. CONTEXT PER TASK: Before starting EACH task, call `get_work_context(project_id, task_id, profile='standard', token_budget=8000)` to load mandatory rules, dependencies, and prior failed attempts.",
+  "4. PLAN & CLAIM: For builds, use `create_pipeline` + `add_pipeline_step` (group into 3–6 step stages, pair implementation steps with `shell_check`/`validation` and `human_gate`, and set `lane_id` + `depends_on_step_ids`). For tasks, use `create_task` with orthogonal `task_type` and `scope_origin`. Before editing files, call `acquire_claim` with exact resource paths and an ISO-8601 `expires_at` TTL (renew or `release_claim` when done).",
+  "5. VERIFY & HAND OFF: Implementation finished (`status: 'review'`) is distinct from verified (`record_test_run` + `verification: 'passed'`). Log failed approaches with `record_attempt`, compact context with `compact_chat_context`, and finish with `handoff_session` or `end_session`.",
   "",
   SUBSCRIPTION_USAGE_POLICY_MARKDOWN,
 ].join("\n");
@@ -897,6 +898,236 @@ export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
     },
     async ({ from_checkpoint_id, to_checkpoint_id }) => {
       return jsonResult(compareCheckpoints(engine, from_checkpoint_id, to_checkpoint_id));
+    }
+  );
+
+  server.tool(
+    "list_events",
+    "Retrieve chronological event_journal activity for a project.",
+    {
+      project_id: z.string().min(1),
+      limit: z.number().int().min(1).max(200).default(30),
+    },
+    async ({ project_id, limit }) => {
+      const events = engine.db
+        .prepare(
+          `SELECT id, type, entity_id, agent_id, device_id, seq, logical_clock, wall_time
+           FROM event_journal WHERE project_id = ?
+           ORDER BY logical_clock DESC, seq DESC LIMIT ?`
+        )
+        .all(project_id, limit);
+      return jsonResult({ events });
+    }
+  );
+
+  // --- Dedicated Retrieval & Coordination Tools ---
+
+  server.tool(
+    "list_tasks",
+    "List tasks in a project, optionally filtered by status, lane_id, or priority.",
+    {
+      project_id: z.string().min(1),
+      status: TaskStatusSchema.optional(),
+      lane_id: z.string().optional(),
+      priority: PrioritySchema.optional(),
+    },
+    async ({ project_id, status, lane_id, priority }) => {
+      let tasks = engine.listTasks(project_id);
+      if (status) tasks = tasks.filter((t) => t.status === status);
+      if (lane_id) tasks = tasks.filter((t) => t.lane_id === lane_id);
+      if (priority) tasks = tasks.filter((t) => t.priority === priority);
+      return jsonResult({ tasks });
+    }
+  );
+
+  server.tool(
+    "get_task",
+    "Retrieve a complete task by ID including dependencies, attempts, and test runs.",
+    { task_id: z.string().min(1) },
+    async ({ task_id }) => {
+      const task = engine.getTask(task_id);
+      if (!task) return { isError: true, content: [{ type: "text", text: `Task not found: ${task_id}` }] };
+      const test_runs = engine.db
+        .prepare("SELECT * FROM test_runs WHERE task_id = ? ORDER BY created_at DESC")
+        .all(task_id);
+      return jsonResult({
+        task,
+        depends_on: engine.getTaskDependencies(task_id),
+        attempts: engine.getAttemptsForTask(task_id),
+        test_runs,
+      });
+    }
+  );
+
+  server.tool(
+    "get_next_task",
+    "Identify the highest-priority unblocked task whose dependencies are all completed & verified.",
+    { project_id: z.string().min(1), lane_id: z.string().optional() },
+    async ({ project_id, lane_id }) => {
+      const tasks = engine.listTasks(project_id);
+      const byId = new Map(tasks.map((t) => [t.id, t]));
+      for (const task of tasks) {
+        if (lane_id && task.lane_id !== lane_id) continue;
+        if (task.status !== "proposed" && task.status !== "ready") continue;
+        const deps = engine.getTaskDependencies(task.id);
+        const unblocked = deps.every((d) => {
+          const dep = byId.get(d);
+          return dep && dep.status === "completed" && dep.verification === "passed";
+        });
+        if (unblocked) return jsonResult({ next_task: task, depends_on: deps });
+      }
+      return jsonResult({ next_task: null });
+    }
+  );
+
+  server.tool(
+    "list_lanes",
+    "List all work lanes and sub-lanes in a project.",
+    { project_id: z.string().min(1) },
+    async ({ project_id }) => {
+      const lanes = engine.db.prepare("SELECT * FROM lanes WHERE project_id = ? ORDER BY created_at ASC").all(project_id);
+      return jsonResult({ lanes });
+    }
+  );
+
+  server.tool(
+    "list_agents",
+    "List agent sessions in a project (optionally filtered by status).",
+    {
+      project_id: z.string().min(1),
+      status: z.enum(["active", "paused", "ended", "crashed", "handed_off"]).optional(),
+    },
+    async ({ project_id, status }) => {
+      const sessions = status
+        ? engine.db
+            .prepare("SELECT * FROM agent_sessions WHERE project_id = ? AND status = ? ORDER BY started_at DESC")
+            .all(project_id, status)
+        : engine.db
+            .prepare("SELECT * FROM agent_sessions WHERE project_id = ? ORDER BY started_at DESC")
+            .all(project_id);
+      return jsonResult({ sessions });
+    }
+  );
+
+  server.tool(
+    "list_claims",
+    "Inspect file/module WorkClaims in a project.",
+    { project_id: z.string().min(1), active_only: z.boolean().default(true) },
+    async ({ project_id, active_only }) => {
+      const claims = active_only
+        ? engine.db.prepare("SELECT * FROM work_claims WHERE project_id = ? AND status = 'active'").all(project_id)
+        : engine.db.prepare("SELECT * FROM work_claims WHERE project_id = ?").all(project_id);
+      return jsonResult({ claims });
+    }
+  );
+
+  server.tool(
+    "get_memory",
+    "Retrieve an exact Memory record by ID.",
+    { memory_id: z.string().min(1) },
+    async ({ memory_id }) => {
+      const mem = engine.db.prepare("SELECT * FROM memories WHERE id = ?").get(memory_id);
+      if (!mem) return { isError: true, content: [{ type: "text", text: `Memory not found: ${memory_id}` }] };
+      return jsonResult(mem);
+    }
+  );
+
+  server.tool(
+    "list_pipelines",
+    "List all build pipelines in a project.",
+    { project_id: z.string().min(1) },
+    async ({ project_id }) => {
+      return jsonResult({ pipelines: listPipelinesForProject(engine, project_id) });
+    }
+  );
+
+  server.tool(
+    "get_pipeline",
+    "Retrieve a complete ordered build pipeline and all its steps.",
+    { pipeline_id: z.string().min(1) },
+    async ({ pipeline_id }) => {
+      const p = getPipelineWithSteps(engine, pipeline_id);
+      if (!p) return { isError: true, content: [{ type: "text", text: `Pipeline not found: ${pipeline_id}` }] };
+      return jsonResult(p);
+    }
+  );
+
+  server.tool(
+    "get_pipeline_step",
+    "Retrieve an individual pipeline step by step_id.",
+    { step_id: z.string().min(1) },
+    async ({ step_id }) => {
+      const step = engine.db.prepare("SELECT * FROM pipeline_steps WHERE step_id = ?").get(step_id);
+      if (!step) return { isError: true, content: [{ type: "text", text: `Step not found: ${step_id}` }] };
+      return jsonResult(step);
+    }
+  );
+
+  server.tool(
+    "pause_pipeline",
+    "Pause a running pipeline (sets status='paused' and auto_advance=0).",
+    { pipeline_id: z.string().min(1) },
+    async ({ pipeline_id }) => {
+      engine.db
+        .prepare("UPDATE pipelines SET status = 'paused', auto_advance = 0, updated_at = ? WHERE pipeline_id = ?")
+        .run(new Date().toISOString(), pipeline_id);
+      return jsonResult(getPipelineWithSteps(engine, pipeline_id));
+    }
+  );
+
+  server.tool(
+    "resume_pipeline",
+    "Resume a paused pipeline (sets status='running' and auto_advance=1).",
+    { pipeline_id: z.string().min(1) },
+    async ({ pipeline_id }) => {
+      engine.db
+        .prepare("UPDATE pipelines SET status = 'running', auto_advance = 1, updated_at = ? WHERE pipeline_id = ?")
+        .run(new Date().toISOString(), pipeline_id);
+      return jsonResult(getPipelineWithSteps(engine, pipeline_id));
+    }
+  );
+
+  server.tool(
+    "request_review",
+    "Move an implemented task to 'review' for independent verification.",
+    { project_id: z.string().min(1), task_id: z.string().min(1) },
+    async ({ project_id, task_id }) => {
+      const res = engine.emitEvent({
+        type: "task.updated",
+        project_id,
+        entity_id: task_id,
+        base_revision: null,
+        causal_parents: [],
+        command_id: randomUUID(),
+        payload: { task_id, status: "review" },
+      });
+      return jsonResult(res);
+    }
+  );
+
+  server.tool(
+    "submit_review",
+    "Record independent review approval or rejection for a task.",
+    {
+      project_id: z.string().min(1),
+      task_id: z.string().min(1),
+      approved: z.boolean(),
+    },
+    async ({ project_id, task_id, approved }) => {
+      const res = engine.emitEvent({
+        type: "task.updated",
+        project_id,
+        entity_id: task_id,
+        base_revision: null,
+        causal_parents: [],
+        command_id: randomUUID(),
+        payload: {
+          task_id,
+          status: approved ? "completed" : "blocked",
+          verification: approved ? "passed" : "failed",
+        },
+      });
+      return jsonResult(res);
     }
   );
 
