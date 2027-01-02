@@ -37,9 +37,12 @@ export function PipelineView({
   const [targetStage, setTargetStage] = useState(
     pipeline.steps[pipeline.steps.length - 1]?.stage_name ?? "01 · Implementation"
   );
-  const [assignedAgent, setAssignedAgent] = useState("codex");
+  const [assignedAgent, setAssignedAgent] = useState("chatgpt");
   const [instructions, setInstructions] = useState("");
   const [previewText, setPreviewText] = useState<string | null>(null);
+  const [showSubtaskModal, setShowSubtaskModal] = useState(false);
+  const [modalTitle, setModalTitle] = useState("");
+  const [modalKind, setModalKind] = useState<"step" | "validation" | "shell_check" | "human_gate">("step");
 
   const stages = Array.from(new Set(pipeline.steps.map((s) => s.stage_name)));
   const linkedTaskIds = new Set<string>();
@@ -161,7 +164,53 @@ export function PipelineView({
       }
     }
     setInstructions("");
+    setModalTitle("");
     setPreviewText(null);
+    setShowSubtaskModal(false);
+  };
+
+  const handleModalSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = modalTitle.trim() || instructions.trim();
+    if (!title) return;
+    const promptText = instructions.trim() || title;
+    const newStep: PipelineStepItem = {
+      step_id: `step_${Date.now()}`,
+      pipeline_id: pipeline.pipeline_id,
+      stage_name: targetStage,
+      order_index: pipeline.steps.length,
+      kind: modalKind,
+      title,
+      assigned_agent: assignedAgent,
+      lane_id: null,
+      prompt_or_command: promptText,
+      status: "pending",
+    };
+    if (demoMode) {
+      onUpdatePipeline({ ...pipeline, steps: [...pipeline.steps, newStep] });
+    } else {
+      const res = await fetch(
+        `${API_BASE}/api/projects/${encodeURIComponent(projectId)}/pipelines/${encodeURIComponent(pipeline.pipeline_id)}/steps`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            stage_name: targetStage,
+            kind: modalKind,
+            title,
+            assigned_agent: assignedAgent,
+            prompt_or_command: promptText,
+          }),
+        }
+      );
+      if (res.ok) {
+        onUpdatePipeline((await res.json()) as PipelineItem);
+      }
+    }
+    setModalTitle("");
+    setInstructions("");
+    setPreviewText(null);
+    setShowSubtaskModal(false);
   };
 
   return (
@@ -189,7 +238,10 @@ export function PipelineView({
                 <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                   <span className="font-semibold text-sm text-slate-900">{stage}</span>
                   <button
-                    onClick={() => setTargetStage(stage)}
+                    onClick={() => {
+                      setTargetStage(stage);
+                      setShowSubtaskModal(true);
+                    }}
                     className="text-xs text-blue-600 hover:underline flex items-center gap-1"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add subtask
@@ -355,6 +407,86 @@ export function PipelineView({
           </div>
         </div>
       </div>
+
+      {showSubtaskModal && (
+        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50">
+          <form
+            onSubmit={handleModalSubmit}
+            className="bg-white rounded-2xl border border-slate-200 p-6 w-full max-w-md space-y-4 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-slate-900">Add Subtask</h3>
+              <span className="text-xs px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 font-medium">
+                {targetStage}
+              </span>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Subtask title</label>
+              <input
+                required
+                value={modalTitle}
+                onChange={(e) => setModalTitle(e.target.value)}
+                placeholder="e.g., Add unit tests for breakpoint handoff"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Assign to</label>
+                <select
+                  value={assignedAgent}
+                  onChange={(e) => setAssignedAgent(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                >
+                  {availableAgents.map((ag) => (
+                    <option key={ag} value={ag}>
+                      {ag === "qwen" ? "Qwen (Local)" : ag === "human" ? "Human Gate" : ag}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Step kind</label>
+                <select
+                  value={modalKind}
+                  onChange={(e) => setModalKind(e.target.value as typeof modalKind)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                >
+                  <option value="step">step</option>
+                  <option value="validation">validation</option>
+                  <option value="shell_check">shell_check</option>
+                  <option value="human_gate">human_gate</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Instructions for the agent</label>
+              <textarea
+                rows={3}
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+                placeholder="Detailed instructions, constraints, or acceptance checks..."
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowSubtaskModal(false)}
+                className="px-4 py-2 text-sm text-slate-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700"
+              >
+                Add Subtask
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
