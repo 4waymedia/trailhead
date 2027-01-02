@@ -41,11 +41,109 @@ function jsonResult(data: unknown) {
   };
 }
 
+export const AGENT_INITIALIZATION_GUIDE = [
+  "# Trailhead MCP — Agent Initialization & Best Practices",
+  "",
+  "0. FIRST CALL: Always call `trailhead_setup` first when connecting. It returns existing projects, setup instructions, and (if `project_id` is provided) project state + work context in one call.",
+  "1. DISCOVER OR CREATE: Check the projects returned by `trailhead_setup` (or `list_projects`). Only call `init_project` if the project does not exist.",
+  "2. LOAD CONTEXT: If not already loaded by `trailhead_setup`, call `get_project_state(project_id)` and `get_work_context(project_id, profile='standard', token_budget=8000)`.",
+  "3. REGISTER SESSION: Call `start_session` with your `agent_id`, `provider`, `model`, `lane_id`, and `git_branch` (or pass them to `trailhead_setup`).",
+  "4. PLAN & CLAIM: For builds, use `create_pipeline` + `add_pipeline_step` (follow `plan_build_pipeline` prompt). For tasks, use `create_task` with orthogonal `task_type` and `scope_origin`. Call `acquire_claim` before editing files.",
+  "5. RECORD & HAND OFF: Log failures with `record_attempt`, log tests with `record_test_run`, update tasks with `update_task`, release claims with `release_claim`, and end/transfer with `compact_chat_context` + `handoff_session` or `end_session`.",
+].join("\n");
+
 export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
-  const server = new McpServer({
-    name: "trailhead",
-    version: "0.1.0",
-  });
+  const server = new McpServer(
+    {
+      name: "trailhead",
+      version: "0.1.0",
+    },
+    {
+      instructions: AGENT_INITIALIZATION_GUIDE,
+    }
+  );
+
+  server.tool(
+    "trailhead_setup",
+    "REQUIRED FIRST CALL for AI agents: returns setup instructions, all existing projects, and optionally loads project context & registers your agent session in one call.",
+    {
+      project_id: z.string().optional(),
+      agent_id: z.string().optional(),
+      provider: z.string().optional(),
+      model: z.string().optional(),
+      lane_id: z.string().nullable().optional(),
+      git_branch: z.string().nullable().optional(),
+    },
+    async (args) => {
+      const projects = engine.db
+        .prepare("SELECT id, name, description, status, claim_policy, updated_at FROM projects WHERE status != 'deleted' ORDER BY updated_at DESC")
+        .all();
+
+      let project_state: unknown = null;
+      let work_context: string | null = null;
+      let session_id: string | null = null;
+
+      if (args.project_id) {
+        const project = engine.getProject(args.project_id);
+        if (project) {
+          if (args.agent_id) {
+            session_id = `session_${randomUUID().slice(0, 8)}`;
+            engine.emitEvent({
+              type: "session.started",
+              project_id: args.project_id,
+              entity_id: session_id,
+              base_revision: null,
+              causal_parents: [],
+              command_id: randomUUID(),
+              agent_id: args.agent_id,
+              payload: {
+                session_id,
+                agent_id: args.agent_id,
+                provider: args.provider ?? "unknown",
+                model: args.model ?? "unknown",
+                lane_id: args.lane_id ?? null,
+                git_branch: args.git_branch ?? null,
+              },
+            });
+          }
+
+          project_state = {
+            project,
+            current_rule: engine.getCurrentRule(args.project_id),
+            stats: engine.getProjectStats(args.project_id),
+            open_conflicts: engine.getOpenConflicts(args.project_id),
+            active_sessions: engine.listActiveSessions(args.project_id),
+          };
+          work_context = compileWorkContext(engine, {
+            project_id: args.project_id,
+            lane_id: args.lane_id ?? undefined,
+            profile: "standard",
+            token_budget: 8000,
+            include_failures: true,
+            include_dependencies: true,
+            include_related_files: true,
+          }).compiled_markdown;
+        }
+      }
+
+      return jsonResult({
+        instructions: AGENT_INITIALIZATION_GUIDE,
+        projects,
+        session_id,
+        project_state,
+        work_context,
+      });
+    }
+  );
+
+  server.tool(
+    "get_agent_instructions",
+    "Return Trailhead's 5-step initialization, planning, claim, and handoff instructions for AI agents.",
+    {},
+    async () => ({
+      content: [{ type: "text", text: AGENT_INITIALIZATION_GUIDE }],
+    })
+  );
 
   server.tool(
     "get_work_context",

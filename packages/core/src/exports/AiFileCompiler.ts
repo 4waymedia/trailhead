@@ -48,9 +48,11 @@ export function exportAiFiles(
 
   const mcpUsage = [
     "### Trailhead MCP Usage",
-    "- Call `get_work_context` before starting any task to retrieve mandatory rules and failed attempts.",
-    "- Classify all new tasks with orthogonal `task_type` and `scope_origin`.",
-    "- Record failed approaches with `record_attempt` so other agents do not repeat them.",
+    "- Call `list_projects` (or `get_agent_instructions`) first to discover existing project IDs and workflow rules.",
+    "- Call `get_project_state` and `get_work_context` before starting any task to retrieve mandatory rules and failed attempts.",
+    "- Register your session with `start_session` and call `acquire_claim` before modifying files.",
+    "- Classify all new tasks with orthogonal `task_type` and `scope_origin` (or structure builds via `create_pipeline` + `add_pipeline_step`).",
+    "- Record failed approaches with `record_attempt` and test evidence with `record_test_run`.",
   ].join("\n");
 
   const claudeManaged = [
