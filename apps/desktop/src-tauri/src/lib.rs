@@ -1,7 +1,8 @@
+use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::Manager;
@@ -29,16 +30,16 @@ fn get_server_status(state: tauri::State<ServerProcess>) -> &'static str {
 #[tauri::command]
 fn get_installed_mcp_path(app: tauri::AppHandle) -> Option<String> {
     if let Ok(res_dir) = app.path().resource_dir() {
-        let bundled = res_dir.join("resources").join("mcp.mjs");
+        let bundled = strip_verbatim(res_dir.join("resources").join("mcp.mjs"));
         if bundled.exists() {
             return Some(bundled.to_string_lossy().to_string());
         }
-        let flat = res_dir.join("mcp.mjs");
+        let flat = strip_verbatim(res_dir.join("mcp.mjs"));
         if flat.exists() {
             return Some(flat.to_string_lossy().to_string());
         }
     }
-    let dev_bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/mcp.mjs");
+    let dev_bundled = strip_verbatim(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/mcp.mjs"));
     if dev_bundled.exists() {
         return Some(dev_bundled.to_string_lossy().to_string());
     }
@@ -56,7 +57,7 @@ fn set_database_location(
     state: tauri::State<ServerProcess>,
     db_dir: String,
 ) -> Result<String, String> {
-    let dir = PathBuf::from(db_dir.trim());
+    let dir = strip_verbatim(PathBuf::from(db_dir.trim()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create directory: {e}"))?;
     let db_path = dir.join("trailhead.db");
 
@@ -68,7 +69,6 @@ fn set_database_location(
     std::fs::write(&cfg_path, serde_json::to_string_pretty(&cfg_json).unwrap())
         .map_err(|e| format!("Failed to save config: {e}"))?;
 
-    // Restart managed server with new TRAILHEAD_DB
     if let Ok(mut guard) = state.0.lock() {
         if let Some(mut old) = guard.take() {
             let _ = old.kill();
@@ -80,6 +80,23 @@ fn set_database_location(
     };
 
     Ok(db_path.to_string_lossy().to_string())
+}
+
+fn strip_verbatim(path: PathBuf) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(stripped) = s.strip_prefix("\\\\?\\") {
+        PathBuf::from(stripped)
+    } else {
+        path
+    }
+}
+
+fn resolve_node_binary() -> PathBuf {
+    let default_win = PathBuf::from(r"C:\Program Files\nodejs\node.exe");
+    if default_win.exists() {
+        return default_win;
+    }
+    PathBuf::from("node")
 }
 
 fn is_trailhead_server_healthy(addr: &str) -> bool {
@@ -101,29 +118,31 @@ fn is_trailhead_server_healthy(addr: &str) -> bool {
 
 fn resolve_server_entry(app: &tauri::AppHandle) -> Option<PathBuf> {
     if let Ok(explicit) = std::env::var("TRAILHEAD_SERVER_JS") {
-        let p = PathBuf::from(explicit);
+        let p = strip_verbatim(PathBuf::from(explicit));
         if p.exists() {
             return Some(p);
         }
     }
 
     if let Ok(res_dir) = app.path().resource_dir() {
-        let bundled = res_dir.join("resources").join("server.mjs");
+        let bundled = strip_verbatim(res_dir.join("resources").join("server.mjs"));
         if bundled.exists() {
             return Some(bundled);
         }
-        let flat = res_dir.join("server.mjs");
+        let flat = strip_verbatim(res_dir.join("server.mjs"));
         if flat.exists() {
             return Some(flat);
         }
     }
 
-    let dev_bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/server.mjs");
+    let dev_bundled = strip_verbatim(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/server.mjs"));
     if dev_bundled.exists() {
         return Some(dev_bundled);
     }
 
-    let dev_dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../packages/server/dist/index.js");
+    let dev_dist = strip_verbatim(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../packages/server/dist/index.js"),
+    );
     if dev_dist.exists() {
         return Some(dev_dist);
     }
@@ -133,40 +152,63 @@ fn resolve_server_entry(app: &tauri::AppHandle) -> Option<PathBuf> {
 
 fn config_file_path(app: &tauri::AppHandle) -> PathBuf {
     if let Ok(data_dir) = app.path().app_data_dir() {
-        return data_dir.join("trailhead-config.json");
+        return strip_verbatim(data_dir).join("trailhead-config.json");
     }
     PathBuf::from("trailhead-config.json")
 }
 
 fn resolve_db_path(app: &tauri::AppHandle) -> PathBuf {
     if let Ok(explicit) = std::env::var("TRAILHEAD_DB") {
-        return PathBuf::from(explicit);
+        return strip_verbatim(PathBuf::from(explicit));
     }
     let cfg_path = config_file_path(app);
     if let Ok(raw) = std::fs::read_to_string(&cfg_path) {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
             if let Some(p) = val.get("db_path").and_then(|v| v.as_str()) {
-                return PathBuf::from(p);
+                return strip_verbatim(PathBuf::from(p));
             }
         }
     }
     if let Ok(data_dir) = app.path().app_data_dir() {
-        let _ = std::fs::create_dir_all(&data_dir);
-        return data_dir.join("trailhead.db");
+        let clean = strip_verbatim(data_dir);
+        let _ = std::fs::create_dir_all(&clean);
+        return clean.join("trailhead.db");
     }
     PathBuf::from("trailhead.db")
 }
 
 fn spawn_server_with_db(app: &tauri::AppHandle, db_path: &PathBuf) -> Option<Child> {
-    if let Some(parent) = db_path.parent() {
+    let clean_db = strip_verbatim(db_path.clone());
+    if let Some(parent) = clean_db.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     let entry = resolve_server_entry(app)?;
-    Command::new("node")
-        .arg(entry)
-        .env("TRAILHEAD_DB", db_path)
-        .spawn()
-        .ok()
+    let node_bin = resolve_node_binary();
+
+    let mut cmd = Command::new(node_bin);
+    cmd.arg(entry).env("TRAILHEAD_DB", &clean_db);
+
+    if let Ok(data_dir) = app.path().app_data_dir() {
+        let clean_dir = strip_verbatim(data_dir);
+        let _ = std::fs::create_dir_all(&clean_dir);
+        if let Ok(log_file) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(clean_dir.join("server.log"))
+        {
+            if let Ok(err_file) = log_file.try_clone() {
+                cmd.stdout(Stdio::from(log_file)).stderr(Stdio::from(err_file));
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+
+    cmd.spawn().ok()
 }
 
 fn maybe_spawn_server(app: &tauri::AppHandle) -> Option<Child> {
