@@ -6,9 +6,11 @@ import {
   BarChart3,
   BookOpen,
   Bot,
+  Check,
   CheckCircle2,
   ChevronRight,
   Clock,
+  Copy,
   Eye,
   Flag,
   GitBranch,
@@ -121,6 +123,7 @@ export default function App() {
   const [dbDirInput, setDbDirInput] = useState<string>("");
   const [mcpPath, setMcpPath] = useState<string>("packages/mcp/dist/index.js");
   const [dbSaveMsg, setDbSaveMsg] = useState<string | null>(null);
+  const [copiedMcp, setCopiedMcp] = useState(false);
   const [liveStatus, setLiveStatus] = useState<"demo" | "connected" | "offline">("demo");
 
   const fetchLive = async (targetProjectId = selectedProjectId) => {
@@ -988,24 +991,54 @@ export default function App() {
                 {dbSaveMsg && <div className="text-xs text-blue-700 bg-blue-50 p-2 rounded">{dbSaveMsg}</div>}
                 <div>
                   <div className="text-xs font-medium text-slate-700 mb-1">MCP Client Config (`mcp.json`)</div>
-                  <pre className="text-[11px] bg-slate-900 text-slate-100 p-3 rounded-lg overflow-x-auto">
-                    {JSON.stringify(
-                      {
-                        mcpServers: {
-                          trailhead: {
-                            command: "node",
-                            args: [mcpPath],
-                            env: {
-                              TRAILHEAD_DB: dbLocation || "./trailhead.db",
-                              TRAILHEAD_DEVICE_ID: "workstation_01",
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cfg = JSON.stringify(
+                          {
+                            mcpServers: {
+                              trailhead: {
+                                command: "node",
+                                args: [mcpPath],
+                                env: {
+                                  TRAILHEAD_DB: dbLocation || "./trailhead.db",
+                                  TRAILHEAD_DEVICE_ID: "workstation_01",
+                                },
+                              },
+                            },
+                          },
+                          null,
+                          2
+                        );
+                        void navigator.clipboard.writeText(cfg);
+                        setCopiedMcp(true);
+                        setTimeout(() => setCopiedMcp(false), 1800);
+                      }}
+                      title="Copy mcp.json"
+                      className="absolute top-2 right-2 p-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition flex items-center gap-1 text-[11px]"
+                    >
+                      {copiedMcp ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                    <pre className="text-[11px] bg-slate-900 text-slate-100 p-3 pr-10 rounded-lg overflow-x-auto">
+                      {JSON.stringify(
+                        {
+                          mcpServers: {
+                            trailhead: {
+                              command: "node",
+                              args: [mcpPath],
+                              env: {
+                                TRAILHEAD_DB: dbLocation || "./trailhead.db",
+                                TRAILHEAD_DEVICE_ID: "workstation_01",
+                              },
                             },
                           },
                         },
-                      },
-                      null,
-                      2
-                    )}
-                  </pre>
+                        null,
+                        2
+                      )}
+                    </pre>
+                  </div>
                 </div>
               </div>
             </div>
