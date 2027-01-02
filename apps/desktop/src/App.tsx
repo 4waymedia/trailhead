@@ -57,6 +57,12 @@ export default function App() {
 
   const [search, setSearch] = useState("");
   const [showNewTask, setShowNewTask] = useState(false);
+  const [showNewRule, setShowNewRule] = useState(false);
+  const [newRuleContent, setNewRuleContent] = useState("");
+  const [newRuleReason, setNewRuleReason] = useState("");
+  const [showNewLane, setShowNewLane] = useState(false);
+  const [newLaneName, setNewLaneName] = useState("");
+  const [newLaneResp, setNewLaneResp] = useState("");
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskType, setNewTaskType] = useState("feature");
   const [newTaskScope, setNewTaskScope] = useState("expansion");
@@ -279,7 +285,22 @@ export default function App() {
     setShowNewTask(false);
   };
 
-  const handleUpdateTask = async (taskId: string, patch: { status?: string; verification?: string }) => {
+  const availableAgents = Array.from(
+    new Set([
+      "chatgpt",
+      "claude",
+      "codex",
+      "qwen",
+      "human",
+      ...data.agents.map((a) => a.name),
+      ...(data.agent_availability ?? []).map((a) => a.agent_id),
+    ])
+  );
+
+  const handleUpdateTask = async (
+    taskId: string,
+    patch: { status?: string; verification?: string; assigned_agent?: string | null }
+  ) => {
     if (demoMode) {
       setData((prev) => ({
         ...prev,
@@ -307,6 +328,74 @@ export default function App() {
         body: JSON.stringify({ resolution_note: "Resolved via Trailhead Desktop" }),
       }
     );
+    await loadLiveProject(selectedProjectId);
+  };
+
+  const handleCreateRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRuleContent.trim()) return;
+    if (demoMode) {
+      const nextVersion = (data.rules[0]?.version ?? 0) + 1;
+      setData((prev) => ({
+        ...prev,
+        rules: [
+          {
+            version: nextVersion,
+            content: newRuleContent.trim(),
+            change_reason: newRuleReason.trim() || "Created in Demo",
+            created_at: new Date().toISOString(),
+          },
+          ...prev.rules,
+        ],
+      }));
+      setNewRuleContent("");
+      setNewRuleReason("");
+      setShowNewRule(false);
+      return;
+    }
+    await fetch(`${API_BASE}/api/projects/${encodeURIComponent(data.project.id)}/rules`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content: newRuleContent.trim(),
+        change_reason: newRuleReason.trim() || "Updated via Trailhead Desktop",
+        owner_name: ownerName,
+      }),
+    });
+    setNewRuleContent("");
+    setNewRuleReason("");
+    setShowNewRule(false);
+    await loadLiveProject(selectedProjectId);
+  };
+
+  const handleCreateLane = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newLaneName.trim()) return;
+    if (demoMode) {
+      setData((prev) => ({
+        ...prev,
+        lanes: [
+          ...prev.lanes,
+          { id: `lane_${Date.now()}`, name: newLaneName.trim(), verified: 0, total: 0, status: "active" },
+        ],
+      }));
+      setNewLaneName("");
+      setNewLaneResp("");
+      setShowNewLane(false);
+      return;
+    }
+    await fetch(`${API_BASE}/api/projects/${encodeURIComponent(data.project.id)}/lanes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: newLaneName.trim(),
+        responsibility: newLaneResp.trim() || newLaneName.trim(),
+        owner_name: ownerName,
+      }),
+    });
+    setNewLaneName("");
+    setNewLaneResp("");
+    setShowNewLane(false);
     await loadLiveProject(selectedProjectId);
   };
 
@@ -454,13 +543,31 @@ export default function App() {
                 <ArrowLeftRight className="w-4 h-4" />
                 Handoff
               </button>
-              <button
-                onClick={() => setShowNewTask(true)}
-                className="px-3.5 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 flex items-center gap-1.5"
-              >
-                <Plus className="w-4 h-4" />
-                New task
-              </button>
+              {nav === "rules" ? (
+                <button
+                  onClick={() => setShowNewRule(true)}
+                  className="px-3.5 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  New rule
+                </button>
+              ) : nav === "lanes" ? (
+                <button
+                  onClick={() => setShowNewLane(true)}
+                  className="px-3.5 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  New lane
+                </button>
+              ) : (
+                <button
+                  onClick={() => setShowNewTask(true)}
+                  className="px-3.5 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  New task
+                </button>
+              )}
             </div>
           </div>
 
@@ -617,8 +724,11 @@ export default function App() {
             <PipelineView
               projectId={data.project.id}
               pipeline={pipeline}
+              tasks={data.tasks}
               demoMode={demoMode}
+              availableAgents={availableAgents}
               onUpdatePipeline={setPipeline}
+              onUpdateTask={handleUpdateTask}
             />
           )}
 
@@ -639,6 +749,7 @@ export default function App() {
                     <th className="py-3 px-4">ID</th>
                     <th className="py-3 px-4">Title</th>
                     <th className="py-3 px-4">Type / Scope</th>
+                    <th className="py-3 px-4">Agent</th>
                     <th className="py-3 px-4">Priority</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4">Verification</th>
@@ -652,6 +763,7 @@ export default function App() {
                         <td className="py-3 px-4 font-mono text-xs">{t.id}</td>
                         <td className="py-3 px-4 font-medium">{t.title}</td>
                         <td className="py-3 px-4 text-xs text-slate-600">{t.type} · {t.scope}</td>
+                        <td className="py-3 px-4 text-xs text-slate-700">{t.assigned_agent ?? "Unassigned"}</td>
                         <td className="py-3 px-4">{t.priority}</td>
                         <td className="py-3 px-4 capitalize">{t.status}</td>
                         <td className="py-3 px-4 capitalize">{t.verification}</td>
@@ -697,8 +809,15 @@ export default function App() {
                 </div>
               )}
               {data.rules.length === 0 ? (
-                <div className="bg-white rounded-xl border border-slate-200 p-6 text-sm text-slate-500">
-                  No rules recorded yet — create your first rule via MCP or CLI.
+                <div className="bg-white rounded-xl border border-slate-200 p-6 flex items-center justify-between gap-4">
+                  <span className="text-sm text-slate-500">No rules recorded yet — create your first rule.</span>
+                  <button
+                    onClick={() => setShowNewRule(true)}
+                    className="px-3.5 py-2 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Create first rule
+                  </button>
                 </div>
               ) : (
                 data.rules.map((r) => (
@@ -734,8 +853,15 @@ export default function App() {
           {nav === "lanes" && (
             <div className="space-y-3">
               {data.lanes.length === 0 ? (
-                <div className="bg-white rounded-xl border border-slate-200 p-6 text-sm text-slate-500">
-                  No work lanes created yet.
+                <div className="bg-white rounded-xl border border-slate-200 p-6 flex items-center justify-between gap-4">
+                  <span className="text-sm text-slate-500">No work lanes created yet — partition parallel workstreams into lanes.</span>
+                  <button
+                    onClick={() => setShowNewLane(true)}
+                    className="px-3.5 py-2 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Create lane
+                  </button>
                 </div>
               ) : (
                 data.lanes.map((lane) => (
@@ -755,6 +881,70 @@ export default function App() {
 
           {nav === "agents" && (
             <div className="space-y-5">
+              <div className="bg-white rounded-xl border border-slate-200 p-5">
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Project Agents ({data.project_agents?.length ?? data.agents.length})
+                  </h2>
+                  <span className="text-xs text-slate-500">All agents that have connected to this project</span>
+                </div>
+                {(!data.project_agents || data.project_agents.length === 0) && data.agents.length === 0 ? (
+                  <p className="text-xs text-slate-500">No agents have connected to this project yet.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="text-slate-500 border-b border-slate-100">
+                        <tr>
+                          <th className="py-2 pr-3 font-medium">Agent</th>
+                          <th className="py-2 pr-3 font-medium">Provider / Model</th>
+                          <th className="py-2 pr-3 font-medium">Lane</th>
+                          <th className="py-2 pr-3 font-medium">Status</th>
+                          <th className="py-2 pr-3 font-medium">Last Connected</th>
+                          <th className="py-2 font-medium">Sessions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(data.project_agents && data.project_agents.length > 0
+                          ? data.project_agents
+                          : data.agents.map((a) => ({
+                              agent_id: a.name,
+                              provider: a.provider ?? a.name,
+                              model: a.model ?? "unknown",
+                              status: "connected",
+                              last_connected: a.started_at ?? "Active now",
+                              last_lane: a.lane,
+                              session_count: 1,
+                            }))
+                        ).map((pa) => (
+                          <tr key={pa.agent_id}>
+                            <td className="py-2.5 pr-3 font-semibold text-slate-900">{pa.agent_id}</td>
+                            <td className="py-2.5 pr-3 text-slate-600">{pa.provider} / {pa.model}</td>
+                            <td className="py-2.5 pr-3 text-slate-600">{pa.last_lane}</td>
+                            <td className="py-2.5 pr-3">
+                              <span
+                                className={`px-2 py-0.5 rounded-full font-medium capitalize ${
+                                  pa.status === "connected" || pa.status === "active"
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : pa.status === "handed_off"
+                                      ? "bg-amber-50 text-amber-700"
+                                      : "bg-slate-100 text-slate-600"
+                                }`}
+                              >
+                                {pa.status === "connected" ? "● Connected" : pa.status}
+                              </span>
+                            </td>
+                            <td className="py-2.5 pr-3 font-mono text-slate-600">
+                              {pa.last_connected.replace("T", " ").slice(0, 19)}
+                            </td>
+                            <td className="py-2.5 text-slate-600">{pa.session_count}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
               <div className="bg-white rounded-xl border border-slate-200 p-5">
                 <div className="flex items-center justify-between mb-3">
                   <h2 className="text-sm font-semibold text-slate-900">Active Sessions ({data.agents.length})</h2>
@@ -1043,6 +1233,7 @@ export default function App() {
 
       <TaskDetailDrawer
         task={selectedTask}
+        availableAgents={availableAgents}
         onClose={() => setSelectedTask(null)}
         onUpdateTask={handleUpdateTask}
       />
@@ -1126,6 +1317,65 @@ export default function App() {
               </button>
               <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium">
                 Create Task
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showNewRule && (
+        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50">
+          <form onSubmit={handleCreateRule} className="bg-white rounded-2xl border border-slate-200 p-6 w-full max-w-md space-y-4">
+            <h3 className="text-lg font-bold">{data.rules.length === 0 ? "Create First Rule (v1)" : `New Rule (v${(data.rules[0]?.version ?? 0) + 1})`}</h3>
+            <textarea
+              required
+              rows={4}
+              value={newRuleContent}
+              onChange={(e) => setNewRuleContent(e.target.value)}
+              placeholder="Rule text (e.g., All database writes must go through MCP; keep 98% usage ceiling)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            <input
+              value={newRuleReason}
+              onChange={(e) => setNewRuleReason(e.target.value)}
+              placeholder="Change reason (optional)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowNewRule(false)} className="px-4 py-2 text-sm text-slate-600">
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium">
+                Save Rule
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showNewLane && (
+        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50">
+          <form onSubmit={handleCreateLane} className="bg-white rounded-2xl border border-slate-200 p-6 w-full max-w-md space-y-4">
+            <h3 className="text-lg font-bold">New Work Lane</h3>
+            <input
+              required
+              value={newLaneName}
+              onChange={(e) => setNewLaneName(e.target.value)}
+              placeholder="Lane name (e.g., Core & Breakpoints, Desktop UI)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            <input
+              value={newLaneResp}
+              onChange={(e) => setNewLaneResp(e.target.value)}
+              placeholder="Responsibility (optional)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowNewLane(false)} className="px-4 py-2 text-sm text-slate-600">
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium">
+                Create Lane
               </button>
             </div>
           </form>

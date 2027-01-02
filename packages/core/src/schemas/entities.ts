@@ -135,6 +135,9 @@ export const TaskSchema = z.object({
   estimated_effort: z.number().nonnegative().nullable().default(null),
   actual_effort: z.number().nonnegative().nullable().default(null),
   revision: z.number().int().positive().default(1),
+  assigned_agent: z.string().nullable().optional(),
+  reviewer_agent: z.string().nullable().optional(),
+  dispatch_state: z.string().optional(),
   created_at: z.string().datetime(),
   updated_at: z.string().datetime(),
 });

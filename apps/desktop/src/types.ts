@@ -23,6 +23,7 @@ export interface TaskItem {
   priority: string;
   status: string;
   verification: string;
+  assigned_agent?: string | null;
 }
 
 export interface PipelineStepItem {
@@ -34,6 +35,7 @@ export interface PipelineStepItem {
   title: string;
   assigned_agent: string;
   lane_id: string | null;
+  task_id?: string | null;
   prompt_or_command: string;
   status: string;
 }
@@ -83,6 +85,15 @@ export interface OverviewPayload {
     provider?: string;
     model?: string;
     started_at?: string;
+  }>;
+  project_agents?: Array<{
+    agent_id: string;
+    provider: string;
+    model: string;
+    status: string;
+    last_connected: string;
+    last_lane: string;
+    session_count: number;
   }>;
   agent_availability?: Array<{
     agent_id: string;

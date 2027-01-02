@@ -227,3 +227,96 @@ export function previewPipelineInsertion(
     resolved_context_markdown: compiled.compiled_markdown,
   };
 }
+
+/**
+ * Keeps `tasks` and linked `pipeline_steps` synchronized when assigned_agent or reviewer_agent changes.
+ */
+export function syncTaskAndStepAssignment(
+  engine: TrailheadEngine,
+  projectId: string,
+  opts: {
+    taskId?: string | null;
+    stepId?: string | null;
+    assignedAgent?: string | null;
+    reviewerAgent?: string | null;
+  }
+): void {
+  const now = new Date().toISOString();
+  let resolvedTaskId = opts.taskId ?? null;
+
+  if (opts.stepId) {
+    const step = engine.db
+      .prepare("SELECT step_id, task_id, title FROM pipeline_steps WHERE step_id = ?")
+      .get(opts.stepId) as { step_id: string; task_id: string | null; title: string } | undefined;
+
+    if (step) {
+      if (opts.assignedAgent !== undefined) {
+        engine.db
+          .prepare("UPDATE pipeline_steps SET assigned_agent = ? WHERE step_id = ?")
+          .run(opts.assignedAgent ?? "unassigned", opts.stepId);
+      }
+      if (opts.reviewerAgent !== undefined) {
+        engine.db
+          .prepare("UPDATE pipeline_steps SET reviewer_agent = ? WHERE step_id = ?")
+          .run(opts.reviewerAgent, opts.stepId);
+      }
+
+      if (!resolvedTaskId) {
+        if (step.task_id) {
+          resolvedTaskId = step.task_id;
+        } else {
+          const allTasks = engine.db
+            .prepare("SELECT id, title FROM tasks WHERE project_id = ?")
+            .all(projectId) as Array<{ id: string; title: string }>;
+          const suffixMatch = allTasks.find((t) => {
+            const parts = t.id.split("-");
+            const tail = parts.length >= 2 ? parts.slice(-2).join("-") : t.id;
+            return opts.stepId!.endsWith(`-${tail}`) || opts.stepId!.endsWith(t.id) || t.title === step.title;
+          });
+          if (suffixMatch) resolvedTaskId = suffixMatch.id;
+        }
+      }
+    }
+  }
+
+  if (resolvedTaskId) {
+    if (opts.assignedAgent !== undefined) {
+      engine.db
+        .prepare(
+          `UPDATE tasks SET
+             assigned_agent = ?,
+             dispatch_state = CASE WHEN ? IS NOT NULL AND dispatch_state = 'unassigned' THEN 'assigned' ELSE dispatch_state END,
+             updated_at = ?
+           WHERE id = ? AND project_id = ?`
+        )
+        .run(opts.assignedAgent, opts.assignedAgent, now, resolvedTaskId, projectId);
+    }
+    if (opts.reviewerAgent !== undefined) {
+      engine.db
+        .prepare("UPDATE tasks SET reviewer_agent = ?, updated_at = ? WHERE id = ? AND project_id = ?")
+        .run(opts.reviewerAgent, now, resolvedTaskId, projectId);
+    }
+
+    // Also sync any pipeline steps linked to this task
+    const parts = resolvedTaskId.split("-");
+    const tail = parts.length >= 2 ? parts.slice(-2).join("-") : resolvedTaskId;
+    const steps = engine.db
+      .prepare("SELECT step_id, task_id FROM pipeline_steps WHERE project_id = ?")
+      .all(projectId) as Array<{ step_id: string; task_id: string | null }>;
+    for (const s of steps) {
+      if (s.step_id === opts.stepId) continue;
+      if (s.task_id === resolvedTaskId || s.step_id.endsWith(`-${tail}`) || s.step_id.endsWith(resolvedTaskId)) {
+        if (opts.assignedAgent !== undefined) {
+          engine.db
+            .prepare("UPDATE pipeline_steps SET assigned_agent = ? WHERE step_id = ?")
+            .run(opts.assignedAgent ?? "unassigned", s.step_id);
+        }
+        if (opts.reviewerAgent !== undefined) {
+          engine.db
+            .prepare("UPDATE pipeline_steps SET reviewer_agent = ? WHERE step_id = ?")
+            .run(opts.reviewerAgent, s.step_id);
+        }
+      }
+    }
+  }
+}

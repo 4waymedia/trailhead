@@ -19,6 +19,7 @@ import {
   resolveConflict,
   revokeAllPermissions,
   revokePermission,
+  syncTaskAndStepAssignment,
   type ReportType,
 } from "@trailhead/core";
 import { createTrailheadMcpServer } from "@trailhead/mcp";
@@ -145,7 +146,15 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
             const mcpServer = createTrailheadMcpServer(engine);
             await mcpServer.connect(transport);
           } else if (!transport) {
-            sendJson(res, 400, { error: "Invalid or missing mcp-session-id" });
+            if (sessionId) {
+              sendJson(res, 404, {
+                jsonrpc: "2.0",
+                error: { code: -32001, message: "Session not found" },
+                id: null,
+              });
+            } else {
+              sendJson(res, 400, { error: "Missing mcp-session-id" });
+            }
             return;
           } else if (sessionId) {
             const client = mcpClients.get(sessionId);
@@ -165,7 +174,15 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
         if (req.method === "GET" || req.method === "DELETE") {
           const transport = sessionId ? mcpTransports.get(sessionId) : undefined;
           if (!transport) {
-            sendJson(res, 400, { error: "Invalid or missing mcp-session-id" });
+            if (sessionId) {
+              sendJson(res, 404, {
+                jsonrpc: "2.0",
+                error: { code: -32001, message: "Session not found" },
+                id: null,
+              });
+            } else {
+              sendJson(res, 400, { error: "Missing mcp-session-id" });
+            }
             return;
           }
           await transport.handleRequest(req, res);
@@ -307,6 +324,77 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
           .all(projectId);
 
         const dbActiveSessions = engine.listActiveSessions(projectId);
+        const allProjectSessions = engine.db
+          .prepare(
+            "SELECT * FROM agent_sessions WHERE project_id = ? ORDER BY COALESCE(last_heartbeat, started_at) DESC"
+          )
+          .all(projectId) as Array<Record<string, unknown>>;
+
+        const httpClientByAgent = new Map<
+          string,
+          { sessionId: string; agentId: string; app: string | null; connectedAt: string; lastSeenAt: string }
+        >();
+        for (const c of mcpClients.values()) {
+          const prev = httpClientByAgent.get(c.agentId);
+          if (!prev || c.lastSeenAt > prev.lastSeenAt) {
+            httpClientByAgent.set(c.agentId, c);
+          }
+        }
+
+        const projectAgentMap = new Map<
+          string,
+          {
+            agent_id: string;
+            provider: string;
+            model: string;
+            status: string;
+            last_connected: string;
+            last_lane: string;
+            session_count: number;
+          }
+        >();
+
+        for (const s of allProjectSessions) {
+          const aid = String(s.agent_id);
+          const ts = String(s.last_heartbeat ?? s.ended_at ?? s.started_at);
+          const http = httpClientByAgent.get(aid);
+          const isActive = String(s.status) === "active" || Boolean(http);
+          const existing = projectAgentMap.get(aid);
+          if (!existing) {
+            projectAgentMap.set(aid, {
+              agent_id: aid,
+              provider: String(s.provider ?? http?.app ?? aid),
+              model: String(s.model ?? "unknown"),
+              status: isActive ? "connected" : String(s.status),
+              last_connected: http && http.lastSeenAt > ts ? http.lastSeenAt : ts,
+              last_lane: String(s.lane_id ?? "General"),
+              session_count: 1,
+            });
+          } else {
+            existing.session_count += 1;
+            if (isActive) existing.status = "connected";
+            if (ts > existing.last_connected) existing.last_connected = ts;
+          }
+        }
+
+        for (const c of httpClientByAgent.values()) {
+          if (!projectAgentMap.has(c.agentId)) {
+            projectAgentMap.set(c.agentId, {
+              agent_id: c.agentId,
+              provider: c.app ?? c.agentId,
+              model: "Streamable HTTP",
+              status: "connected",
+              last_connected: c.lastSeenAt,
+              last_lane: "MCP Connected",
+              session_count: 1,
+            });
+          }
+        }
+
+        const project_agents = Array.from(projectAgentMap.values()).sort((a, b) =>
+          b.last_connected.localeCompare(a.last_connected)
+        );
+
         const activeAgentIds = new Set(dbActiveSessions.map((s) => String(s.agent_id)));
         const connectedHttpAgents = Array.from(mcpClients.values())
           .filter((c) => !activeAgentIds.has(c.agentId))
@@ -329,6 +417,7 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
           lanes,
           tasks: engine.listTasks(projectId),
           active_sessions: [...dbActiveSessions, ...connectedHttpAgents],
+          project_agents,
           agent_availability,
           breakpoints,
           memories: engine.listActiveMemories(projectId),
@@ -336,6 +425,71 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
           open_conflicts: engine.getOpenConflicts(projectId),
           recent_events: recentEvents,
         });
+        return;
+      }
+
+      const lanesMatch = path.match(/^\/api\/projects\/([^/]+)\/lanes$/);
+      if (req.method === "POST" && lanesMatch) {
+        const projectId = decodeURIComponent(lanesMatch[1]!);
+        const body = await readJsonBody(req);
+        const name = String(body.name ?? "").trim();
+        if (!name) {
+          sendJson(res, 400, { error: "Lane name is required." });
+          return;
+        }
+        const laneId = String(body.lane_id ?? `lane_${randomUUID().slice(0, 8)}`).trim();
+        engine.emitEvent({
+          type: "lane.created",
+          project_id: projectId,
+          entity_id: laneId,
+          base_revision: null,
+          causal_parents: [],
+          command_id: randomUUID(),
+          agent_id: typeof body.owner_name === "string" ? body.owner_name : "owner",
+          payload: {
+            lane_id: laneId,
+            parent_lane_id: typeof body.parent_lane_id === "string" ? body.parent_lane_id : null,
+            name,
+            responsibility: String(body.responsibility ?? name),
+            context_slice: String(body.context_slice ?? ""),
+          },
+        });
+        broadcastEvent("lane.created", projectId);
+        sendJson(res, 201, { lane_id: laneId, name });
+        return;
+      }
+
+      const rulesMatch = path.match(/^\/api\/projects\/([^/]+)\/rules$/);
+      if (req.method === "POST" && rulesMatch) {
+        const projectId = decodeURIComponent(rulesMatch[1]!);
+        const body = await readJsonBody(req);
+        const content = String(body.content ?? "").trim();
+        const changeReason = String(body.change_reason ?? "Updated via Trailhead Desktop").trim();
+        if (!content) {
+          sendJson(res, 400, { error: "Rule content is required." });
+          return;
+        }
+        const currentRule = engine.getCurrentRule(projectId);
+        const ruleId = `rule_${randomUUID().slice(0, 8)}`;
+        const nextVersion = (currentRule?.version ?? 0) + 1;
+        engine.emitEvent({
+          type: "rule.switched",
+          project_id: projectId,
+          entity_id: ruleId,
+          base_revision: null,
+          causal_parents: [],
+          command_id: randomUUID(),
+          agent_id: typeof body.owner_name === "string" ? body.owner_name : "owner",
+          payload: {
+            rule_id: ruleId,
+            version: nextVersion,
+            content,
+            change_reason: changeReason,
+            supersedes_id: currentRule?.id ?? null,
+          },
+        });
+        broadcastEvent("rule.switched", projectId);
+        sendJson(res, 201, { rule_id: ruleId, version: nextVersion, content, change_reason: changeReason });
         return;
       }
 
@@ -421,6 +575,14 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
             priority: body.priority as "P2" | undefined,
           },
         });
+        if (typeof body.assigned_agent === "string" || body.assigned_agent === null || typeof body.reviewer_agent === "string") {
+          syncTaskAndStepAssignment(engine, projectId, {
+            taskId,
+            assignedAgent:
+              typeof body.assigned_agent === "string" || body.assigned_agent === null ? body.assigned_agent : undefined,
+            reviewerAgent: typeof body.reviewer_agent === "string" ? body.reviewer_agent : undefined,
+          });
+        }
         broadcastEvent("task.updated", projectId);
         sendJson(res, 200, resEvt);
         return;
@@ -443,6 +605,27 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
         });
         broadcastEvent("pipeline.created", projectId);
         sendJson(res, 201, { pipeline_id });
+        return;
+      }
+
+      const patchStepMatch = path.match(/^\/api\/projects\/([^/]+)\/pipelines\/([^/]+)\/steps\/([^/]+)$/);
+      if (req.method === "PATCH" && patchStepMatch) {
+        const projectId = decodeURIComponent(patchStepMatch[1]!);
+        const pipelineId = decodeURIComponent(patchStepMatch[2]!);
+        const stepId = decodeURIComponent(patchStepMatch[3]!);
+        const body = await readJsonBody(req);
+        if (typeof body.status === "string") {
+          engine.db
+            .prepare("UPDATE pipeline_steps SET status = ? WHERE step_id = ? AND pipeline_id = ?")
+            .run(body.status, stepId, pipelineId);
+        }
+        syncTaskAndStepAssignment(engine, projectId, {
+          stepId,
+          assignedAgent: typeof body.assigned_agent === "string" ? body.assigned_agent : undefined,
+          reviewerAgent: typeof body.reviewer_agent === "string" ? body.reviewer_agent : undefined,
+        });
+        broadcastEvent("pipeline.step.updated", projectId);
+        sendJson(res, 200, getPipelineWithSteps(engine, pipelineId));
         return;
       }
 

@@ -67,8 +67,26 @@ Copy the exact config from **Trailhead Desktop → Settings → MCP Client Confi
 }
 ```
 
-- **Claude Desktop:** `%APPDATA%\Claude\claude_desktop_config.json`
-- **Claude Code / Cursor / Antigravity:** `.mcp.json` or `.cursor/mcp.json`
+- **Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):** Use Option B (`stdio`) or `mcp-remote` if HTTP is not enabled.
+- **Claude Code (`.mcp.json` or CLI):**
+  ```bash
+  claude mcp add --transport http trailhead http://127.0.0.1:47418/mcp --header "ai_agent: claude"
+  ```
+- **Gemini in Antigravity (`~/.gemini/antigravity/mcp_config.json`):**
+  ```json
+  {
+    "mcpServers": {
+      "trailhead": {
+        "httpUrl": "http://127.0.0.1:47418/mcp",
+        "headers": {
+          "ai_agent": "gemini"
+        }
+      }
+    }
+  }
+  ```
+- **Gemini CLI (`~/.gemini/settings.json` or `.gemini/settings.json`):** Use the same `trailhead` block (`httpUrl` with `"ai_agent": "gemini"`, or Option B `stdio`).
+- **Cursor:** `.cursor/mcp.json`
 - **Codex CLI (`~/.codex/config.toml`):**
   ```toml
   [mcp_servers.trailhead]
@@ -82,4 +100,4 @@ Copy the exact config from **Trailhead Desktop → Settings → MCP Client Confi
 ## 4. First Prompt for Your Agent
 
 Once connected, tell your agent:
-> *"Call `get_project_state` for `<project_id>`, start a session with `start_session`, and use `create_pipeline` + `add_pipeline_step` to break our goal into stages and steps."*
+> *"Call `trailhead_setup` first, inspect `get_project_state` and `get_task_context` for your assigned tasks, and register your session with `start_session`."*

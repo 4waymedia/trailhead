@@ -57,12 +57,45 @@ export const AGENT_INITIALIZATION_GUIDE = [
   "0. FIRST CALL: Always call `trailhead_setup` first when connecting. It returns existing projects, setup instructions, and (if `project_id` is provided) project state + work context in one call.",
   "1. DISCOVER OR CREATE: Check the projects returned by `trailhead_setup` (or `list_projects`). Only call `init_project` if the project does not exist.",
   "2. SESSION RECOVERY: Inspect `active_sessions` in `project_state` before calling `start_session` so you resume or hand off an existing session rather than creating duplicates.",
-  "3. CONTEXT PER TASK: Before starting EACH task, call `get_work_context(project_id, task_id, profile='standard', token_budget=8000)` to load mandatory rules, dependencies, and prior failed attempts.",
-  "4. PLAN & CLAIM: For builds, use `create_pipeline` + `add_pipeline_step` (group into 3–6 step stages, pair implementation steps with `shell_check`/`validation` and `human_gate`, and set `lane_id` + `depends_on_step_ids`). For tasks, use `create_task` with orthogonal `task_type` and `scope_origin`. Before editing files, call `acquire_claim` with exact resource paths and an ISO-8601 `expires_at` TTL (renew or `release_claim` when done).",
-  "5. VERIFY & HAND OFF: Implementation finished (`status: 'review'`) is distinct from verified (`record_test_run` + `verification: 'passed'`). Log failed approaches with `record_attempt`, compact context with `compact_chat_context`, and finish with `handoff_session` or `end_session`.",
+  "3. CONTEXT PER TASK: Before starting EACH task, call `get_work_context(project_id, task_id, profile='standard', token_budget=8000)` and `get_task_context(project_id, task_id, level='L2')` to load mandatory rules, attached `CTX-XXXX` references, dependencies, and prior failed attempts.",
+  "4. PLAN, LANES & CLAIM: For parallel workstreams, create Work Lanes via `create_lane` and set `lane_id` on tasks, pipeline steps, and sessions. For builds, use `create_pipeline` + `add_pipeline_step` (group into 3–6 step stages, pair implementation steps with `shell_check`/`validation` and `human_gate`, and set `lane_id` + `depends_on_step_ids`). For tasks, use `create_task` with orthogonal `task_type` and `scope_origin`. Before editing files, call `acquire_claim` with exact resource paths and an ISO-8601 `expires_at` TTL (renew or `release_claim` when done).",
+  "5. VERIFY, MAINTAIN CONTEXT & HAND OFF: Implementation finished (`status: 'review'`) is distinct from verified (`record_test_run` + `verification: 'passed'`). Register or refresh changed code/decisions in the Context Registry (`create_context`, `update_context`, `validate_context`), log failed approaches with `record_attempt`, compact context with `compact_chat_context`, and finish with `handoff_session` or `end_session`.",
+  "6. ROLE PLAYBOOKS: Call `get_agent_instructions(role='planner' | 'implementer' | 'reviewer' | 'onboarding')` for role-specific execution loops.",
   "",
   SUBSCRIPTION_USAGE_POLICY_MARKDOWN,
 ].join("\n");
+
+export const ROLE_PLAYBOOKS: Record<"general" | "planner" | "implementer" | "reviewer" | "onboarding", string> = {
+  general: AGENT_INITIALIZATION_GUIDE,
+  planner: [
+    "# Trailhead Role Playbook — Planner",
+    "- **1. Work Lanes:** Partition independent subsystems into parallel Work Lanes (`create_lane`) with clear `responsibility` and `context_slice` (e.g. `core-mcp`, `desktop-ui`, `exports`, `qa`). Always set `lane_id` on tasks and pipeline steps.",
+    "- **2. Build Timeline:** Use `create_pipeline` + `add_pipeline_step` (3–6 steps per stage). Pair implementation `step` items with `shell_check` / `validation` gates and a final `human_gate`. Wire `depends_on_step_ids` and `link_task_dependency`.",
+    "- **3. Context Registry:** Register key modules/decisions/constraints as `CTX-XXXX` entries (`create_context`, `link_context`) and attach them to tasks via `attach_task_context` with `access_mode` (`modify`, `extend`, `read_only`, `reference`) and task-specific instructions.",
+    "- **4. Role Assignment:** Assign `assigned_agent` (`assign_agent`) and an independent `reviewer_agent` (`assign_reviewer`) distinct from the implementer.",
+  ].join("\n"),
+  implementer: [
+    "# Trailhead Role Playbook — Implementer (Self-Driving Loop)",
+    "- **1. Pick Work:** Call `get_agent_assignments` or `get_next_task(project_id, agent_id)` -> `accept_task`.",
+    "- **2. Load & Validate Context:** Call `get_task_context(project_id, task_id, level='L2')` and `validate_task_context` before editing.",
+    "- **3. Claim Files:** Call `acquire_claim` with exact file/module paths and an ISO-8601 `expires_at` TTL.",
+    "- **4. Persist Cursor:** Continuously call `save_work_cursor` (`last_worked_section`, `current_file`, `current_function`, `next_action`) and `update_task_progress`.",
+    "- **5. Verify & Submit:** Run tests, log evidence via `record_test_run` (or failures via `record_attempt`), refresh `CTX-XXXX` entries (`update_context`, `validate_context`), call `release_claim`, and submit via `request_review` (`status: 'review'`). Never mark your own work `verified`.",
+    "- **6. 98% Ceiling & Breakpoints:** Check `get_usage_budget` periodically; at 95–98% choose a safe stopping point, call `create_breakpoint` + `prepare_handoff`, and hand off via `transfer_assignment` or `suspend_agent`.",
+  ].join("\n"),
+  reviewer: [
+    "# Trailhead Role Playbook — Reviewer / Validator",
+    "- **1. Inspect Queue:** Find tasks with `status: 'review'` via `list_tasks` and load `get_task_context(project_id, task_id, level='L3')`.",
+    "- **2. Independent Verification:** Validate context references (`validate_task_context`), run tests independently, and log results with `record_test_run`.",
+    "- **3. Gate Decision:** Call `submit_review` (`approved: true` -> sets `verification: 'passed'`, or `approved: false` -> returns task with actionable feedback).",
+  ].join("\n"),
+  onboarding: [
+    "# Trailhead Role Playbook — Repository Onboarding",
+    "- **1. Map Structure:** Inspect the repo and register architecture, modules, key classes/functions, database schemas, constraints, and tests as `CTX-XXXX` entries (`create_context`, `link_context`).",
+    "- **2. Create Lanes:** Mirror the repo's major subsystems as Work Lanes (`create_lane`).",
+    "- **3. Export Offline Kit:** Call `export_ai_files` to generate/refresh `CLAUDE.md`, `GEMINI.md`, `AGENTS.md`, `BLUEPRINT.md`, `SUMMARY.md`, and `.agents/`.",
+  ].join("\n"),
+};
 
 export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
   const server = new McpServer(
@@ -150,10 +183,17 @@ export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
 
   server.tool(
     "get_agent_instructions",
-    "Return Trailhead's 5-step initialization, planning, claim, and handoff instructions for AI agents.",
-    {},
-    async () => ({
-      content: [{ type: "text", text: AGENT_INITIALIZATION_GUIDE }],
+    "Return Trailhead's initialization guide, Work Lanes rules, 98% usage policy, and optional role-specific playbook (planner, implementer, reviewer, onboarding).",
+    {
+      role: z.enum(["general", "planner", "implementer", "reviewer", "onboarding"]).default("general"),
+    },
+    async ({ role }) => ({
+      content: [
+        {
+          type: "text",
+          text: role === "general" ? AGENT_INITIALIZATION_GUIDE : `${AGENT_INITIALIZATION_GUIDE}\n\n${ROLE_PLAYBOOKS[role]}`,
+        },
+      ],
     })
   );
 

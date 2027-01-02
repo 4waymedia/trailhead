@@ -44,6 +44,7 @@ export async function fetchOverview(projectId: string, token?: string | null): P
     priority: String(t.priority),
     status: String(t.status),
     verification: String(t.verification),
+    assigned_agent: t.assigned_agent ? String(t.assigned_agent) : null,
   }));
 
   return {
@@ -75,6 +76,9 @@ export async function fetchOverview(projectId: string, token?: string | null): P
       model: s.model ? String(s.model) : undefined,
       started_at: s.started_at ? String(s.started_at) : undefined,
     })),
+    project_agents: Array.isArray(json.project_agents)
+      ? (json.project_agents as OverviewPayload["project_agents"])
+      : [],
     agent_availability: Array.isArray(json.agent_availability)
       ? (json.agent_availability as OverviewPayload["agent_availability"])
       : [],

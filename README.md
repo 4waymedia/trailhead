@@ -36,6 +36,10 @@ Trailhead gives **Claude, Codex, Antigravity, CLI agents, and local models** a s
 - **Verified Completion:** Implementation complete is distinct from verified passed—tasks track structured `AcceptanceCriterion` and `TestRun` evidence.
 - **Rule Timeline System:** Immutable, versioned rule switches (`rule.switched`) with `change_reason` and causal conflict detection.
 - **Derived AI Context Files:** Compiles DB state into `CLAUDE.md`, root `AGENTS.md`, `.agents/`, `BLUEPRINT.md`, and `SUMMARY.md` using managed sections so user-authored content is never clobbered.
+- **Context Registry (`CTX-XXXX`) & L0–L4 Progressive Retrieval:** Registers code symbols/lines, architecture, decisions, constraints, and tests as first-class versioned entries with content-hash verification, automatic line-number relocation, knowledge-graph links, and per-task `access_mode` + instructions.
+- **Multi-Agent Pipelines & Role Dispatch:** Structures builds into stages with inherited Implementer/Reviewer assignments, configurable execution strategies, assignment-vs-dispatch separation, and a revocable per-chat permission ledger.
+- **98% Multi-Window Usage Ceiling & Intelligent Breakpoints:** Enforces a tiered subscription usage policy across hourly, rolling, daily, and weekly windows (`0–80%` normal, `80–90%` frequent checkpoints, `90–95%` conserve, `95–97%` safe breakpoint, `97–98%` wind down, `98–100%` suspend), backed by living task work cursors, structured soft/hard breakpoints, and automatic handoffs.
+- **Streamable HTTP & `stdio` MCP:** Supports concurrent local (`stdio`) and HTTP (`POST /mcp`) agent connections with `ai_agent` tracking and real-time SSE updates to the Desktop Control Center.
 
 ---
 
@@ -65,12 +69,13 @@ trailhead/
 ├── docs/
 │   └── ARCHITECTURE.md   # Full v3 specification, data model & conflict policy
 ├── packages/
-│   ├── core/             # Zod schemas, event journal, SQLite + FTS5, ContextCompiler
-│   ├── mcp/              # Trailhead MCP server (stdio + tools/resources)
+│   ├── core/             # Zod schemas, event journal, SQLite + FTS5, ContextCompiler, ContextRegistry, UsagePolicy
+│   ├── mcp/              # Trailhead MCP server (stdio + Streamable HTTP tools/resources, Breakpoints)
+│   ├── server/           # Local Core HTTP/SSE + Streamable HTTP MCP gateway
 │   ├── cli/              # Thin CLI adapter (trailhead)
-│   └── bot/              # Trailhead Bot autonomous orchestrator (upcoming)
+│   └── bot/              # Trailhead Bot autonomous orchestrator
 └── apps/
-    └── desktop/          # Trailhead Tauri 2 desktop control center (upcoming)
+    └── desktop/          # Trailhead Tauri 2 desktop control center
 ```
 
 ---
