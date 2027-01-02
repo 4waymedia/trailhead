@@ -411,6 +411,37 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
         return;
       }
 
+      const lanesMatch = path.match(/^\/api\/projects\/([^/]+)\/lanes$/);
+      if (req.method === "POST" && lanesMatch) {
+        const projectId = decodeURIComponent(lanesMatch[1]!);
+        const body = await readJsonBody(req);
+        const name = String(body.name ?? "").trim();
+        if (!name) {
+          sendJson(res, 400, { error: "Lane name is required." });
+          return;
+        }
+        const laneId = String(body.lane_id ?? `lane_${randomUUID().slice(0, 8)}`).trim();
+        engine.emitEvent({
+          type: "lane.created",
+          project_id: projectId,
+          entity_id: laneId,
+          base_revision: null,
+          causal_parents: [],
+          command_id: randomUUID(),
+          agent_id: typeof body.owner_name === "string" ? body.owner_name : "owner",
+          payload: {
+            lane_id: laneId,
+            parent_lane_id: typeof body.parent_lane_id === "string" ? body.parent_lane_id : null,
+            name,
+            responsibility: String(body.responsibility ?? name),
+            context_slice: String(body.context_slice ?? ""),
+          },
+        });
+        broadcastEvent("lane.created", projectId);
+        sendJson(res, 201, { lane_id: laneId, name });
+        return;
+      }
+
       const rulesMatch = path.match(/^\/api\/projects\/([^/]+)\/rules$/);
       if (req.method === "POST" && rulesMatch) {
         const projectId = decodeURIComponent(rulesMatch[1]!);

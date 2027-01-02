@@ -60,6 +60,9 @@ export default function App() {
   const [showNewRule, setShowNewRule] = useState(false);
   const [newRuleContent, setNewRuleContent] = useState("");
   const [newRuleReason, setNewRuleReason] = useState("");
+  const [showNewLane, setShowNewLane] = useState(false);
+  const [newLaneName, setNewLaneName] = useState("");
+  const [newLaneResp, setNewLaneResp] = useState("");
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskType, setNewTaskType] = useState("feature");
   const [newTaskScope, setNewTaskScope] = useState("expansion");
@@ -365,6 +368,37 @@ export default function App() {
     await loadLiveProject(selectedProjectId);
   };
 
+  const handleCreateLane = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newLaneName.trim()) return;
+    if (demoMode) {
+      setData((prev) => ({
+        ...prev,
+        lanes: [
+          ...prev.lanes,
+          { id: `lane_${Date.now()}`, name: newLaneName.trim(), verified: 0, total: 0, status: "active" },
+        ],
+      }));
+      setNewLaneName("");
+      setNewLaneResp("");
+      setShowNewLane(false);
+      return;
+    }
+    await fetch(`${API_BASE}/api/projects/${encodeURIComponent(data.project.id)}/lanes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: newLaneName.trim(),
+        responsibility: newLaneResp.trim() || newLaneName.trim(),
+        owner_name: ownerName,
+      }),
+    });
+    setNewLaneName("");
+    setNewLaneResp("");
+    setShowNewLane(false);
+    await loadLiveProject(selectedProjectId);
+  };
+
   if (showStartScreen) {
     return (
       <StartScreen
@@ -516,6 +550,14 @@ export default function App() {
                 >
                   <Plus className="w-4 h-4" />
                   New rule
+                </button>
+              ) : nav === "lanes" ? (
+                <button
+                  onClick={() => setShowNewLane(true)}
+                  className="px-3.5 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  New lane
                 </button>
               ) : (
                 <button
@@ -809,8 +851,15 @@ export default function App() {
           {nav === "lanes" && (
             <div className="space-y-3">
               {data.lanes.length === 0 ? (
-                <div className="bg-white rounded-xl border border-slate-200 p-6 text-sm text-slate-500">
-                  No work lanes created yet.
+                <div className="bg-white rounded-xl border border-slate-200 p-6 flex items-center justify-between gap-4">
+                  <span className="text-sm text-slate-500">No work lanes created yet — partition parallel workstreams into lanes.</span>
+                  <button
+                    onClick={() => setShowNewLane(true)}
+                    className="px-3.5 py-2 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Create lane
+                  </button>
                 </div>
               ) : (
                 data.lanes.map((lane) => (
@@ -1296,6 +1345,35 @@ export default function App() {
               </button>
               <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium">
                 Save Rule
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showNewLane && (
+        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50">
+          <form onSubmit={handleCreateLane} className="bg-white rounded-2xl border border-slate-200 p-6 w-full max-w-md space-y-4">
+            <h3 className="text-lg font-bold">New Work Lane</h3>
+            <input
+              required
+              value={newLaneName}
+              onChange={(e) => setNewLaneName(e.target.value)}
+              placeholder="Lane name (e.g., Core & Breakpoints, Desktop UI)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            <input
+              value={newLaneResp}
+              onChange={(e) => setNewLaneResp(e.target.value)}
+              placeholder="Responsibility (optional)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowNewLane(false)} className="px-4 py-2 text-sm text-slate-600">
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium">
+                Create Lane
               </button>
             </div>
           </form>
