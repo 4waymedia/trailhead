@@ -41,11 +41,35 @@ function jsonResult(data: unknown) {
   };
 }
 
+export const AGENT_INITIALIZATION_GUIDE = [
+  "# Trailhead MCP — Agent Initialization & Best Practices",
+  "",
+  "1. DISCOVER OR CREATE: Call `list_projects` first to find existing project IDs. Only call `init_project` if the project does not exist.",
+  "2. LOAD CONTEXT: Call `get_project_state(project_id)` and `get_work_context(project_id, profile='standard', token_budget=8000)` to load mandatory rules, architecture, memories, and prior failed attempts.",
+  "3. REGISTER SESSION: Call `start_session` with your `agent_id`, `provider`, `model`, `lane_id`, and `git_branch`.",
+  "4. PLAN & CLAIM: For builds, use `create_pipeline` + `add_pipeline_step` (follow `plan_build_pipeline` prompt). For tasks, use `create_task` with orthogonal `task_type` and `scope_origin`. Call `acquire_claim` before editing files.",
+  "5. RECORD & HAND OFF: Log failures with `record_attempt`, log tests with `record_test_run`, update tasks with `update_task`, release claims with `release_claim`, and end/transfer with `compact_chat_context` + `handoff_session` or `end_session`.",
+].join("\n");
+
 export function createTrailheadMcpServer(engine: TrailheadEngine): McpServer {
-  const server = new McpServer({
-    name: "trailhead",
-    version: "0.1.0",
-  });
+  const server = new McpServer(
+    {
+      name: "trailhead",
+      version: "0.1.0",
+    },
+    {
+      instructions: AGENT_INITIALIZATION_GUIDE,
+    }
+  );
+
+  server.tool(
+    "get_agent_instructions",
+    "Return Trailhead's 5-step initialization, planning, claim, and handoff instructions for AI agents.",
+    {},
+    async () => ({
+      content: [{ type: "text", text: AGENT_INITIALIZATION_GUIDE }],
+    })
+  );
 
   server.tool(
     "get_work_context",
