@@ -339,6 +339,40 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
         return;
       }
 
+      const rulesMatch = path.match(/^\/api\/projects\/([^/]+)\/rules$/);
+      if (req.method === "POST" && rulesMatch) {
+        const projectId = decodeURIComponent(rulesMatch[1]!);
+        const body = await readJsonBody(req);
+        const content = String(body.content ?? "").trim();
+        const changeReason = String(body.change_reason ?? "Updated via Trailhead Desktop").trim();
+        if (!content) {
+          sendJson(res, 400, { error: "Rule content is required." });
+          return;
+        }
+        const currentRule = engine.getCurrentRule(projectId);
+        const ruleId = `rule_${randomUUID().slice(0, 8)}`;
+        const nextVersion = (currentRule?.version ?? 0) + 1;
+        engine.emitEvent({
+          type: "rule.switched",
+          project_id: projectId,
+          entity_id: ruleId,
+          base_revision: null,
+          causal_parents: [],
+          command_id: randomUUID(),
+          agent_id: typeof body.owner_name === "string" ? body.owner_name : "owner",
+          payload: {
+            rule_id: ruleId,
+            version: nextVersion,
+            content,
+            change_reason: changeReason,
+            supersedes_id: currentRule?.id ?? null,
+          },
+        });
+        broadcastEvent("rule.switched", projectId);
+        sendJson(res, 201, { rule_id: ruleId, version: nextVersion, content, change_reason: changeReason });
+        return;
+      }
+
       const tasksMatch = path.match(/^\/api\/projects\/([^/]+)\/tasks$/);
       if (req.method === "POST" && tasksMatch) {
         const projectId = decodeURIComponent(tasksMatch[1]!);

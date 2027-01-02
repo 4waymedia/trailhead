@@ -57,6 +57,9 @@ export default function App() {
 
   const [search, setSearch] = useState("");
   const [showNewTask, setShowNewTask] = useState(false);
+  const [showNewRule, setShowNewRule] = useState(false);
+  const [newRuleContent, setNewRuleContent] = useState("");
+  const [newRuleReason, setNewRuleReason] = useState("");
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskType, setNewTaskType] = useState("feature");
   const [newTaskScope, setNewTaskScope] = useState("expansion");
@@ -310,6 +313,43 @@ export default function App() {
     await loadLiveProject(selectedProjectId);
   };
 
+  const handleCreateRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRuleContent.trim()) return;
+    if (demoMode) {
+      const nextVersion = (data.rules[0]?.version ?? 0) + 1;
+      setData((prev) => ({
+        ...prev,
+        rules: [
+          {
+            version: nextVersion,
+            content: newRuleContent.trim(),
+            change_reason: newRuleReason.trim() || "Created in Demo",
+            created_at: new Date().toISOString(),
+          },
+          ...prev.rules,
+        ],
+      }));
+      setNewRuleContent("");
+      setNewRuleReason("");
+      setShowNewRule(false);
+      return;
+    }
+    await fetch(`${API_BASE}/api/projects/${encodeURIComponent(data.project.id)}/rules`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content: newRuleContent.trim(),
+        change_reason: newRuleReason.trim() || "Updated via Trailhead Desktop",
+        owner_name: ownerName,
+      }),
+    });
+    setNewRuleContent("");
+    setNewRuleReason("");
+    setShowNewRule(false);
+    await loadLiveProject(selectedProjectId);
+  };
+
   if (showStartScreen) {
     return (
       <StartScreen
@@ -454,13 +494,23 @@ export default function App() {
                 <ArrowLeftRight className="w-4 h-4" />
                 Handoff
               </button>
-              <button
-                onClick={() => setShowNewTask(true)}
-                className="px-3.5 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 flex items-center gap-1.5"
-              >
-                <Plus className="w-4 h-4" />
-                New task
-              </button>
+              {nav === "rules" ? (
+                <button
+                  onClick={() => setShowNewRule(true)}
+                  className="px-3.5 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  New rule
+                </button>
+              ) : (
+                <button
+                  onClick={() => setShowNewTask(true)}
+                  className="px-3.5 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  New task
+                </button>
+              )}
             </div>
           </div>
 
@@ -697,8 +747,15 @@ export default function App() {
                 </div>
               )}
               {data.rules.length === 0 ? (
-                <div className="bg-white rounded-xl border border-slate-200 p-6 text-sm text-slate-500">
-                  No rules recorded yet — create your first rule via MCP or CLI.
+                <div className="bg-white rounded-xl border border-slate-200 p-6 flex items-center justify-between gap-4">
+                  <span className="text-sm text-slate-500">No rules recorded yet — create your first rule.</span>
+                  <button
+                    onClick={() => setShowNewRule(true)}
+                    className="px-3.5 py-2 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Create first rule
+                  </button>
                 </div>
               ) : (
                 data.rules.map((r) => (
@@ -1126,6 +1183,36 @@ export default function App() {
               </button>
               <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium">
                 Create Task
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showNewRule && (
+        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50">
+          <form onSubmit={handleCreateRule} className="bg-white rounded-2xl border border-slate-200 p-6 w-full max-w-md space-y-4">
+            <h3 className="text-lg font-bold">{data.rules.length === 0 ? "Create First Rule (v1)" : `New Rule (v${(data.rules[0]?.version ?? 0) + 1})`}</h3>
+            <textarea
+              required
+              rows={4}
+              value={newRuleContent}
+              onChange={(e) => setNewRuleContent(e.target.value)}
+              placeholder="Rule text (e.g., All database writes must go through MCP; keep 98% usage ceiling)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            <input
+              value={newRuleReason}
+              onChange={(e) => setNewRuleReason(e.target.value)}
+              placeholder="Change reason (optional)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowNewRule(false)} className="px-4 py-2 text-sm text-slate-600">
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium">
+                Save Rule
               </button>
             </div>
           </form>
