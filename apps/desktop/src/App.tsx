@@ -724,9 +724,11 @@ export default function App() {
             <PipelineView
               projectId={data.project.id}
               pipeline={pipeline}
+              tasks={data.tasks}
               demoMode={demoMode}
               availableAgents={availableAgents}
               onUpdatePipeline={setPipeline}
+              onUpdateTask={handleUpdateTask}
             />
           )}
 

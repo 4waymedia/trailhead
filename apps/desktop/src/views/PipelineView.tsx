@@ -1,14 +1,19 @@
 import { CheckCircle2, Clock, GripVertical, Plus, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { API_BASE } from "../api/client.ts";
-import type { PipelineItem, PipelineStepItem } from "../types.ts";
+import type { PipelineItem, PipelineStepItem, TaskItem } from "../types.ts";
 
 interface PipelineViewProps {
   projectId: string;
   pipeline: PipelineItem;
+  tasks?: TaskItem[];
   demoMode: boolean;
   availableAgents?: string[];
   onUpdatePipeline: (next: PipelineItem) => void;
+  onUpdateTask?: (
+    taskId: string,
+    patch: { status?: string; verification?: string; assigned_agent?: string | null }
+  ) => Promise<void>;
 }
 
 const AGENT_BADGE: Record<string, string> = {
@@ -22,9 +27,11 @@ const AGENT_BADGE: Record<string, string> = {
 export function PipelineView({
   projectId,
   pipeline,
+  tasks = [],
   demoMode,
   availableAgents = ["chatgpt", "claude", "codex", "qwen", "human"],
   onUpdatePipeline,
+  onUpdateTask,
 }: PipelineViewProps) {
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [targetStage, setTargetStage] = useState(
@@ -35,6 +42,18 @@ export function PipelineView({
   const [previewText, setPreviewText] = useState<string | null>(null);
 
   const stages = Array.from(new Set(pipeline.steps.map((s) => s.stage_name)));
+  const linkedTaskIds = new Set<string>();
+  for (const s of pipeline.steps) {
+    if (s.task_id) linkedTaskIds.add(s.task_id);
+  }
+  const generalTasks = tasks.filter((t) => {
+    if (linkedTaskIds.has(t.id)) return false;
+    const parts = t.id.split("-");
+    const tail = parts.length >= 2 ? parts.slice(-2).join("-") : t.id;
+    return !pipeline.steps.some(
+      (s) => s.step_id.endsWith(`-${tail}`) || s.step_id.endsWith(t.id) || s.title === t.title
+    );
+  });
   const completedCount = pipeline.steps.filter((s) => s.status === "passed").length;
   const pct = pipeline.steps.length > 0 ? Math.round((completedCount / pipeline.steps.length) * 100) : 0;
 
@@ -228,6 +247,49 @@ export function PipelineView({
               </div>
             );
           })}
+
+          {generalTasks.length > 0 && (
+            <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <span className="font-semibold text-sm text-slate-900">
+                  General · Unscheduled Tasks ({generalTasks.length})
+                </span>
+                <span className="text-xs text-slate-400">Tasks not yet placed into a pipeline stage</span>
+              </div>
+              <div className="space-y-1.5">
+                {generalTasks.map((t) => {
+                  const ag = t.assigned_agent ?? "";
+                  const badgeStyle = AGENT_BADGE[ag] ?? "bg-slate-100 text-slate-700 border-slate-200";
+                  return (
+                    <div
+                      key={t.id}
+                      className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border border-slate-100 hover:bg-slate-50"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm text-slate-800 truncate">{t.title}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {t.id} · {t.type} · {t.priority} · {t.status}
+                        </div>
+                      </div>
+                      <select
+                        aria-label={`Assign agent for ${t.title}`}
+                        value={ag}
+                        onChange={(e) => void onUpdateTask?.(t.id, { assigned_agent: e.target.value || null })}
+                        className={`px-2 py-0.5 rounded-md text-xs font-medium border capitalize shrink-0 cursor-pointer ${badgeStyle}`}
+                      >
+                        <option value="">Unassigned</option>
+                        {Array.from(new Set(ag ? [...availableAgents, ag] : availableAgents)).map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Right: Insert Subtask + Preview Changes + Original Prompt */}

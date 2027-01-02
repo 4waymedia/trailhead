@@ -35,6 +35,7 @@ export interface PipelineStepItem {
   title: string;
   assigned_agent: string;
   lane_id: string | null;
+  task_id?: string | null;
   prompt_or_command: string;
   status: string;
 }

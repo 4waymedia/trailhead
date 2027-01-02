@@ -19,6 +19,7 @@ import {
   resolveConflict,
   revokeAllPermissions,
   revokePermission,
+  syncTaskAndStepAssignment,
   type ReportType,
 } from "@trailhead/core";
 import { createTrailheadMcpServer } from "@trailhead/mcp";
@@ -574,16 +575,13 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
             priority: body.priority as "P2" | undefined,
           },
         });
-        if (typeof body.assigned_agent === "string" || body.assigned_agent === null) {
-          engine.db
-            .prepare(
-              `UPDATE tasks SET
-                 assigned_agent = ?,
-                 dispatch_state = CASE WHEN ? IS NOT NULL AND dispatch_state = 'unassigned' THEN 'assigned' ELSE dispatch_state END,
-                 updated_at = ?
-               WHERE id = ?`
-            )
-            .run(body.assigned_agent, body.assigned_agent, new Date().toISOString(), taskId);
+        if (typeof body.assigned_agent === "string" || body.assigned_agent === null || typeof body.reviewer_agent === "string") {
+          syncTaskAndStepAssignment(engine, projectId, {
+            taskId,
+            assignedAgent:
+              typeof body.assigned_agent === "string" || body.assigned_agent === null ? body.assigned_agent : undefined,
+            reviewerAgent: typeof body.reviewer_agent === "string" ? body.reviewer_agent : undefined,
+          });
         }
         broadcastEvent("task.updated", projectId);
         sendJson(res, 200, resEvt);
@@ -616,21 +614,16 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
         const pipelineId = decodeURIComponent(patchStepMatch[2]!);
         const stepId = decodeURIComponent(patchStepMatch[3]!);
         const body = await readJsonBody(req);
-        engine.db
-          .prepare(
-            `UPDATE pipeline_steps SET
-               assigned_agent = COALESCE(?, assigned_agent),
-               reviewer_agent = COALESCE(?, reviewer_agent),
-               status = COALESCE(?, status)
-             WHERE step_id = ? AND pipeline_id = ?`
-          )
-          .run(
-            typeof body.assigned_agent === "string" ? body.assigned_agent : null,
-            typeof body.reviewer_agent === "string" ? body.reviewer_agent : null,
-            typeof body.status === "string" ? body.status : null,
-            stepId,
-            pipelineId
-          );
+        if (typeof body.status === "string") {
+          engine.db
+            .prepare("UPDATE pipeline_steps SET status = ? WHERE step_id = ? AND pipeline_id = ?")
+            .run(body.status, stepId, pipelineId);
+        }
+        syncTaskAndStepAssignment(engine, projectId, {
+          stepId,
+          assignedAgent: typeof body.assigned_agent === "string" ? body.assigned_agent : undefined,
+          reviewerAgent: typeof body.reviewer_agent === "string" ? body.reviewer_agent : undefined,
+        });
         broadcastEvent("pipeline.step.updated", projectId);
         sendJson(res, 200, getPipelineWithSteps(engine, pipelineId));
         return;
