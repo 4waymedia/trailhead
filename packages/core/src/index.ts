@@ -14,3 +14,5 @@ export * from "./publishing/BundlePublisher.js";
 export * from "./lifecycle/FeatureRegistry.js";
 export * from "./pipeline/PipelineEngine.js";
 export * from "./security/PermissionLedger.js";
+export * from "./policy/UsagePolicy.js";
+export * from "./context/ContextRegistry.js";

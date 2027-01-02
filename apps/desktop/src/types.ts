@@ -74,7 +74,46 @@ export interface OverviewPayload {
     pct: number;
   };
   lanes: Array<{ id: string; name: string; verified: number; total: number; status: string }>;
-  agents: Array<{ id: string; name: string; initials: string; lane: string; status: string }>;
+  agents: Array<{
+    id: string;
+    name: string;
+    initials: string;
+    lane: string;
+    status: string;
+    provider?: string;
+    model?: string;
+    started_at?: string;
+  }>;
+  agent_availability?: Array<{
+    agent_id: string;
+    provider: string;
+    model: string;
+    remaining_budget_pct: number | null;
+    availability_status: string;
+    fallback_agent_id: string | null;
+    is_local: number;
+    reset_at?: string | null;
+    usage_policy?: {
+      band: string;
+      behavior: string;
+      usage_pct: number | null;
+      governing_window?: string;
+      must_suspend?: boolean;
+    };
+  }>;
+  breakpoints?: Array<{
+    id: string;
+    task_id: string;
+    agent_id: string;
+    breakpoint_type: string;
+    reason: string;
+    usage_at_suspension: number | null;
+    last_worked_section: string;
+    next_action: string;
+    recommended_replacement: string | null;
+    status: string;
+    created_at: string;
+  }>;
   needs_attention: Array<{ id: string; title: string; lane: string; agent: string; status: "Blocked" | "Review" }>;
   recent_activity: Array<{ id: string; text: string; time: string; kind: "review" | "verified" | "rule" | "checkpoint" }>;
   tasks: TaskItem[];

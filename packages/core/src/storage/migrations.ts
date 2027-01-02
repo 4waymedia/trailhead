@@ -396,6 +396,104 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 5,
+    name: "agent_breakpoints_and_windows",
+    sql: `
+      ALTER TABLE agent_availability ADD COLUMN hourly_usage_pct INTEGER;
+      ALTER TABLE agent_availability ADD COLUMN rolling_usage_pct INTEGER;
+      ALTER TABLE agent_availability ADD COLUMN daily_usage_pct INTEGER;
+      ALTER TABLE agent_availability ADD COLUMN weekly_usage_pct INTEGER;
+      ALTER TABLE agent_availability ADD COLUMN reset_at TEXT;
+
+      CREATE TABLE IF NOT EXISTS agent_breakpoints (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        breakpoint_type TEXT NOT NULL DEFAULT 'soft',
+        reason TEXT NOT NULL,
+        usage_at_suspension REAL,
+        completed_summary TEXT NOT NULL DEFAULT '',
+        last_worked_section TEXT NOT NULL DEFAULT '',
+        last_modified_file TEXT,
+        working_state TEXT NOT NULL DEFAULT '',
+        next_action TEXT NOT NULL DEFAULT '',
+        failed_approaches_json TEXT NOT NULL DEFAULT '[]',
+        remaining_acceptance_checks INTEGER NOT NULL DEFAULT 0,
+        recommended_replacement TEXT,
+        reset_at TEXT,
+        checkpoint_id TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL,
+        resumed_at TEXT
+      );
+    `,
+  },
+  {
+    version: 6,
+    name: "context_registry",
+    sql: `
+      CREATE TABLE IF NOT EXISTS context_entries (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        context_type TEXT NOT NULL DEFAULT 'code_section',
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        why_it_matters TEXT NOT NULL DEFAULT '',
+        limitations_json TEXT NOT NULL DEFAULT '[]',
+        considerations_json TEXT NOT NULL DEFAULT '[]',
+        repository_id TEXT,
+        file_path TEXT,
+        symbol TEXT,
+        symbol_type TEXT,
+        start_line INTEGER,
+        end_line INTEGER,
+        language TEXT,
+        content_hash TEXT,
+        git_revision TEXT,
+        parent_symbol TEXT,
+        version INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'current',
+        created_by TEXT,
+        last_verified_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS context_versions (
+        id TEXT PRIMARY KEY,
+        context_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        changed_by TEXT,
+        change_reason TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS context_links (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        from_context_id TEXT NOT NULL,
+        to_context_id TEXT NOT NULL,
+        relationship TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS task_context_refs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        context_id TEXT NOT NULL,
+        access_mode TEXT NOT NULL DEFAULT 'reference',
+        instructions TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(task_id, context_id)
+      );
+    `,
+  },
 ];
 
 export function runTransaction<T>(db: DatabaseSync, fn: () => T): T {

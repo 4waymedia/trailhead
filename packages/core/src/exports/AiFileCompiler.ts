@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { TrailheadEngine } from "../engine/TrailheadEngine.js";
+import { SUBSCRIPTION_USAGE_POLICY_MARKDOWN } from "../policy/UsagePolicy.js";
 import { generateReport } from "../reports/ReportEngine.js";
 
 const START_MARKER = "<!-- TRAILHEAD:START -->";
@@ -53,6 +54,8 @@ export function exportAiFiles(
     "- **2. Context Per Task:** Call `get_work_context(project_id, task_id)` before EACH task to load mandatory rules and failed attempts.",
     "- **3. Plan & Claim:** Decompose builds via `create_pipeline` + `add_pipeline_step` (3–6 steps/stage, pairing `step` with `shell_check`/`validation` and `human_gate`). Call `acquire_claim` with exact resource paths + `expires_at` TTL before editing, and `release_claim` when done.",
     "- **4. Verify & Hand Off:** Keep implementation (`status: 'review'`) distinct from verified (`record_test_run` + `verification: 'passed'`). Log failures with `record_attempt` and transfer via `compact_chat_context` + `handoff_session`.",
+    "",
+    SUBSCRIPTION_USAGE_POLICY_MARKDOWN,
   ].join("\n");
 
   const claudeManaged = [
