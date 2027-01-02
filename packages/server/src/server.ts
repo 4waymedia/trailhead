@@ -8,6 +8,7 @@ import {
   computeEffortMetrics,
   createCheckpoint,
   createPipeline,
+  evaluateMultiWindowUsagePolicy,
   exportAiFiles,
   generateReport,
   getPipelineWithSteps,
@@ -254,6 +255,25 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
             "SELECT id, type, entity_id, agent_id, wall_time FROM event_journal WHERE project_id = ? ORDER BY logical_clock DESC, seq DESC LIMIT 20"
           )
           .all(projectId);
+        const availabilityRows = engine.db
+          .prepare("SELECT * FROM agent_availability ORDER BY is_local ASC, agent_id ASC")
+          .all() as Array<Record<string, unknown>>;
+        const agent_availability = availabilityRows.map((row) => ({
+          ...row,
+          usage_policy: evaluateMultiWindowUsagePolicy(
+            (row.remaining_budget_pct as number | null) ?? null,
+            {
+              hourly_usage_pct: (row.hourly_usage_pct as number | null) ?? null,
+              rolling_usage_pct: (row.rolling_usage_pct as number | null) ?? null,
+              daily_usage_pct: (row.daily_usage_pct as number | null) ?? null,
+              weekly_usage_pct: (row.weekly_usage_pct as number | null) ?? null,
+            },
+            Boolean(row.is_local)
+          ),
+        }));
+        const breakpoints = engine.db
+          .prepare("SELECT * FROM agent_breakpoints WHERE project_id = ? ORDER BY created_at DESC LIMIT 20")
+          .all(projectId);
 
         sendJson(res, 200, {
           project,
@@ -264,6 +284,8 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
           lanes,
           tasks: engine.listTasks(projectId),
           active_sessions: engine.listActiveSessions(projectId),
+          agent_availability,
+          breakpoints,
           memories: engine.listActiveMemories(projectId),
           checkpoints,
           open_conflicts: engine.getOpenConflicts(projectId),

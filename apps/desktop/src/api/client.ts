@@ -71,7 +71,16 @@ export async function fetchOverview(projectId: string, token?: string | null): P
       initials: String(s.agent_id).slice(0, 2).toUpperCase(),
       lane: String(s.lane_id ?? "General"),
       status: "Working",
+      provider: s.provider ? String(s.provider) : undefined,
+      model: s.model ? String(s.model) : undefined,
+      started_at: s.started_at ? String(s.started_at) : undefined,
     })),
+    agent_availability: Array.isArray(json.agent_availability)
+      ? (json.agent_availability as OverviewPayload["agent_availability"])
+      : [],
+    breakpoints: Array.isArray(json.breakpoints)
+      ? (json.breakpoints as OverviewPayload["breakpoints"])
+      : [],
     needs_attention: tasks
       .filter((t) => t.status === "blocked" || t.status === "review")
       .map((t) => ({

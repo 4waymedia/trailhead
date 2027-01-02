@@ -731,13 +731,149 @@ export default function App() {
             </div>
           )}
 
-          {(nav === "lanes" || nav === "agents" || nav === "reports") && (
+          {nav === "lanes" && (
+            <div className="space-y-3">
+              {data.lanes.length === 0 ? (
+                <div className="bg-white rounded-xl border border-slate-200 p-6 text-sm text-slate-500">
+                  No work lanes created yet.
+                </div>
+              ) : (
+                data.lanes.map((lane) => (
+                  <div key={lane.id} className="bg-white rounded-xl border border-slate-200 p-4 flex items-center justify-between">
+                    <div>
+                      <div className="font-semibold text-sm text-slate-900">{lane.name}</div>
+                      <div className="text-xs text-slate-500">{lane.id} · {lane.verified}/{lane.total} verified</div>
+                    </div>
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
+                      {lane.status}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {nav === "agents" && (
+            <div className="space-y-5">
+              <div className="bg-white rounded-xl border border-slate-200 p-5">
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-sm font-semibold text-slate-900">Active Sessions ({data.agents.length})</h2>
+                  <span className="text-xs text-slate-500">Live connected MCP sessions</span>
+                </div>
+                {data.agents.length === 0 ? (
+                  <p className="text-xs text-slate-500">No active agent sessions right now. Sessions appear here while an agent has an open session.</p>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {data.agents.map((a) => (
+                      <div key={a.id} className="py-3 flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                          <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-bold">
+                            {a.initials}
+                          </div>
+                          <div>
+                            <div className="text-sm font-semibold text-slate-900">{a.name}</div>
+                            <div className="text-xs text-slate-500">
+                              {a.provider ? `${a.provider} · ` : ""}{a.model ? `${a.model} · ` : ""}Lane: {a.lane} · {a.id}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700">
+                          ● {a.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 p-5">
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Agent Availability & 98% Ceiling ({data.agent_availability?.length ?? 0})
+                  </h2>
+                  <span className="text-xs text-slate-500">Multi-window subscription budgets & fallback chains</span>
+                </div>
+                {!data.agent_availability || data.agent_availability.length === 0 ? (
+                  <p className="text-xs text-slate-500">No agent availability records registered yet (call `set_agent_availability` via MCP).</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="text-slate-500 border-b border-slate-100">
+                        <tr>
+                          <th className="py-2 pr-3 font-medium">Agent</th>
+                          <th className="py-2 pr-3 font-medium">Model</th>
+                          <th className="py-2 pr-3 font-medium">Remaining</th>
+                          <th className="py-2 pr-3 font-medium">Policy Band</th>
+                          <th className="py-2 pr-3 font-medium">Status</th>
+                          <th className="py-2 font-medium">Fallback</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {data.agent_availability.map((ag) => (
+                          <tr key={ag.agent_id}>
+                            <td className="py-2.5 pr-3 font-semibold text-slate-900">{ag.agent_id}</td>
+                            <td className="py-2.5 pr-3 text-slate-600">{ag.provider} / {ag.model}</td>
+                            <td className="py-2.5 pr-3 font-mono">
+                              {ag.is_local ? "Local" : ag.remaining_budget_pct !== null ? `${ag.remaining_budget_pct}%` : "Unknown"}
+                            </td>
+                            <td className="py-2.5 pr-3 text-slate-600">
+                              {ag.usage_policy ? `${ag.usage_policy.band} — ${ag.usage_policy.behavior}` : "normal"}
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <span className={`px-2 py-0.5 rounded-full font-medium ${
+                                ag.availability_status === "available"
+                                  ? "bg-emerald-50 text-emerald-700"
+                                  : ag.availability_status === "limited"
+                                    ? "bg-amber-50 text-amber-700"
+                                    : "bg-rose-50 text-rose-700"
+                              }`}>
+                                {ag.availability_status}
+                              </span>
+                            </td>
+                            <td className="py-2.5 text-slate-600">{ag.fallback_agent_id ?? "Manual"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {data.breakpoints && data.breakpoints.length > 0 && (
+                <div className="bg-white rounded-xl border border-slate-200 p-5">
+                  <h2 className="text-sm font-semibold text-slate-900 mb-3">
+                    Saved Breakpoints ({data.breakpoints.length})
+                  </h2>
+                  <div className="space-y-2.5">
+                    {data.breakpoints.map((bp) => (
+                      <div key={bp.id} className="p-3 rounded-lg border border-slate-200 bg-slate-50 flex items-start justify-between gap-4">
+                        <div className="text-xs space-y-1">
+                          <div className="font-semibold text-slate-900">
+                            {bp.id} · {bp.agent_id} on {bp.task_id} ({bp.breakpoint_type})
+                          </div>
+                          <div className="text-slate-600">
+                            Section: {bp.last_worked_section} · Next: {bp.next_action}
+                          </div>
+                          <div className="text-slate-500">Reason: {bp.reason}</div>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                          bp.status === "active" ? "bg-amber-50 text-amber-700" : "bg-emerald-50 text-emerald-700"
+                        }`}>
+                          {bp.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {nav === "reports" && (
             <div className="bg-white rounded-xl border border-slate-200 p-6 flex items-center gap-3 text-sm text-slate-600">
               <Activity className="w-5 h-5 text-blue-600" />
               <span>
-                {nav === "reports"
-                  ? `Executive Metrics: ${data.stats.verified}/${data.stats.total} tasks verified (${data.stats.pct}%).`
-                  : `Showing ${nav === "lanes" ? data.lanes.length : data.agents.length} active ${nav}.`}
+                Executive Metrics: {data.stats.verified}/{data.stats.total} tasks verified ({data.stats.pct}%).
               </span>
             </div>
           )}
