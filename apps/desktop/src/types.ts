@@ -85,6 +85,15 @@ export interface OverviewPayload {
     model?: string;
     started_at?: string;
   }>;
+  project_agents?: Array<{
+    agent_id: string;
+    provider: string;
+    model: string;
+    status: string;
+    last_connected: string;
+    last_lane: string;
+    session_count: number;
+  }>;
   agent_availability?: Array<{
     agent_id: string;
     provider: string;

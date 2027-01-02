@@ -832,6 +832,70 @@ export default function App() {
             <div className="space-y-5">
               <div className="bg-white rounded-xl border border-slate-200 p-5">
                 <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Project Agents ({data.project_agents?.length ?? data.agents.length})
+                  </h2>
+                  <span className="text-xs text-slate-500">All agents that have connected to this project</span>
+                </div>
+                {(!data.project_agents || data.project_agents.length === 0) && data.agents.length === 0 ? (
+                  <p className="text-xs text-slate-500">No agents have connected to this project yet.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="text-slate-500 border-b border-slate-100">
+                        <tr>
+                          <th className="py-2 pr-3 font-medium">Agent</th>
+                          <th className="py-2 pr-3 font-medium">Provider / Model</th>
+                          <th className="py-2 pr-3 font-medium">Lane</th>
+                          <th className="py-2 pr-3 font-medium">Status</th>
+                          <th className="py-2 pr-3 font-medium">Last Connected</th>
+                          <th className="py-2 font-medium">Sessions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(data.project_agents && data.project_agents.length > 0
+                          ? data.project_agents
+                          : data.agents.map((a) => ({
+                              agent_id: a.name,
+                              provider: a.provider ?? a.name,
+                              model: a.model ?? "unknown",
+                              status: "connected",
+                              last_connected: a.started_at ?? "Active now",
+                              last_lane: a.lane,
+                              session_count: 1,
+                            }))
+                        ).map((pa) => (
+                          <tr key={pa.agent_id}>
+                            <td className="py-2.5 pr-3 font-semibold text-slate-900">{pa.agent_id}</td>
+                            <td className="py-2.5 pr-3 text-slate-600">{pa.provider} / {pa.model}</td>
+                            <td className="py-2.5 pr-3 text-slate-600">{pa.last_lane}</td>
+                            <td className="py-2.5 pr-3">
+                              <span
+                                className={`px-2 py-0.5 rounded-full font-medium capitalize ${
+                                  pa.status === "connected" || pa.status === "active"
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : pa.status === "handed_off"
+                                      ? "bg-amber-50 text-amber-700"
+                                      : "bg-slate-100 text-slate-600"
+                                }`}
+                              >
+                                {pa.status === "connected" ? "● Connected" : pa.status}
+                              </span>
+                            </td>
+                            <td className="py-2.5 pr-3 font-mono text-slate-600">
+                              {pa.last_connected.replace("T", " ").slice(0, 19)}
+                            </td>
+                            <td className="py-2.5 text-slate-600">{pa.session_count}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 p-5">
+                <div className="flex items-center justify-between mb-3">
                   <h2 className="text-sm font-semibold text-slate-900">Active Sessions ({data.agents.length})</h2>
                   <span className="text-xs text-slate-500">Live connected MCP sessions</span>
                 </div>

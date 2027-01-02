@@ -307,6 +307,77 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
           .all(projectId);
 
         const dbActiveSessions = engine.listActiveSessions(projectId);
+        const allProjectSessions = engine.db
+          .prepare(
+            "SELECT * FROM agent_sessions WHERE project_id = ? ORDER BY COALESCE(last_heartbeat, started_at) DESC"
+          )
+          .all(projectId) as Array<Record<string, unknown>>;
+
+        const httpClientByAgent = new Map<
+          string,
+          { sessionId: string; agentId: string; app: string | null; connectedAt: string; lastSeenAt: string }
+        >();
+        for (const c of mcpClients.values()) {
+          const prev = httpClientByAgent.get(c.agentId);
+          if (!prev || c.lastSeenAt > prev.lastSeenAt) {
+            httpClientByAgent.set(c.agentId, c);
+          }
+        }
+
+        const projectAgentMap = new Map<
+          string,
+          {
+            agent_id: string;
+            provider: string;
+            model: string;
+            status: string;
+            last_connected: string;
+            last_lane: string;
+            session_count: number;
+          }
+        >();
+
+        for (const s of allProjectSessions) {
+          const aid = String(s.agent_id);
+          const ts = String(s.last_heartbeat ?? s.ended_at ?? s.started_at);
+          const http = httpClientByAgent.get(aid);
+          const isActive = String(s.status) === "active" || Boolean(http);
+          const existing = projectAgentMap.get(aid);
+          if (!existing) {
+            projectAgentMap.set(aid, {
+              agent_id: aid,
+              provider: String(s.provider ?? http?.app ?? aid),
+              model: String(s.model ?? "unknown"),
+              status: isActive ? "connected" : String(s.status),
+              last_connected: http && http.lastSeenAt > ts ? http.lastSeenAt : ts,
+              last_lane: String(s.lane_id ?? "General"),
+              session_count: 1,
+            });
+          } else {
+            existing.session_count += 1;
+            if (isActive) existing.status = "connected";
+            if (ts > existing.last_connected) existing.last_connected = ts;
+          }
+        }
+
+        for (const c of httpClientByAgent.values()) {
+          if (!projectAgentMap.has(c.agentId)) {
+            projectAgentMap.set(c.agentId, {
+              agent_id: c.agentId,
+              provider: c.app ?? c.agentId,
+              model: "Streamable HTTP",
+              status: "connected",
+              last_connected: c.lastSeenAt,
+              last_lane: "MCP Connected",
+              session_count: 1,
+            });
+          }
+        }
+
+        const project_agents = Array.from(projectAgentMap.values()).sort((a, b) =>
+          b.last_connected.localeCompare(a.last_connected)
+        );
+
         const activeAgentIds = new Set(dbActiveSessions.map((s) => String(s.agent_id)));
         const connectedHttpAgents = Array.from(mcpClients.values())
           .filter((c) => !activeAgentIds.has(c.agentId))
@@ -329,6 +400,7 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
           lanes,
           tasks: engine.listTasks(projectId),
           active_sessions: [...dbActiveSessions, ...connectedHttpAgents],
+          project_agents,
           agent_availability,
           breakpoints,
           memories: engine.listActiveMemories(projectId),
