@@ -4,15 +4,20 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import {
   TrailheadEngine,
+  addPipelineStep,
   computeEffortMetrics,
   createCheckpoint,
+  createPipeline,
   exportAiFiles,
   generateReport,
+  getPipelineWithSteps,
   listPermissions,
   listPipelinesForProject,
   previewPipelineInsertion,
+  reorderPipelineSteps,
   resolveConflict,
   revokeAllPermissions,
+  revokePermission,
   type ReportType,
 } from "@trailhead/core";
 import { createTrailheadMcpServer } from "@trailhead/mcp";
@@ -320,10 +325,78 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
         return;
       }
 
+      const taskPatchMatch = path.match(/^\/api\/projects\/([^/]+)\/tasks\/([^/]+)$/);
+      if (req.method === "PATCH" && taskPatchMatch) {
+        const projectId = decodeURIComponent(taskPatchMatch[1]!);
+        const taskId = decodeURIComponent(taskPatchMatch[2]!);
+        const body = await readJsonBody(req);
+        const resEvt = engine.emitEvent({
+          type: "task.updated",
+          project_id: projectId,
+          entity_id: taskId,
+          base_revision: null,
+          causal_parents: [],
+          command_id: randomUUID(),
+          payload: {
+            task_id: taskId,
+            status: body.status as "proposed" | undefined,
+            verification: body.verification as "unverified" | undefined,
+            priority: body.priority as "P2" | undefined,
+          },
+        });
+        broadcastEvent("task.updated", projectId);
+        sendJson(res, 200, resEvt);
+        return;
+      }
+
       const pipelinesMatch = path.match(/^\/api\/projects\/([^/]+)\/pipelines$/);
       if (req.method === "GET" && pipelinesMatch) {
         const projectId = decodeURIComponent(pipelinesMatch[1]!);
         sendJson(res, 200, { pipelines: listPipelinesForProject(engine, projectId) });
+        return;
+      }
+      if (req.method === "POST" && pipelinesMatch) {
+        const projectId = decodeURIComponent(pipelinesMatch[1]!);
+        const body = await readJsonBody(req);
+        const pipeline_id = createPipeline(engine, {
+          project_id: projectId,
+          name: String(body.name ?? "New Build Pipeline"),
+          original_prompt: String(body.original_prompt ?? ""),
+          auto_advance: body.auto_advance !== false,
+        });
+        broadcastEvent("pipeline.created", projectId);
+        sendJson(res, 201, { pipeline_id });
+        return;
+      }
+
+      const addStepMatch = path.match(/^\/api\/projects\/([^/]+)\/pipelines\/([^/]+)\/steps$/);
+      if (req.method === "POST" && addStepMatch) {
+        const projectId = decodeURIComponent(addStepMatch[1]!);
+        const pipelineId = decodeURIComponent(addStepMatch[2]!);
+        const body = await readJsonBody(req);
+        const step_id = addPipelineStep(engine, {
+          project_id: projectId,
+          pipeline_id: pipelineId,
+          stage_name: String(body.stage_name ?? "Stage 1"),
+          kind: (body.kind as "step") ?? "step",
+          title: String(body.title ?? "New step"),
+          assigned_agent: String(body.assigned_agent ?? "codex"),
+          lane_id: (body.lane_id as string | null) ?? null,
+          prompt_or_command: String(body.prompt_or_command ?? body.title ?? ""),
+        });
+        broadcastEvent("pipeline.step_added", projectId);
+        sendJson(res, 201, getPipelineWithSteps(engine, pipelineId));
+        return;
+      }
+
+      const reorderMatch = path.match(/^\/api\/projects\/([^/]+)\/pipelines\/([^/]+)\/reorder$/);
+      if (req.method === "POST" && reorderMatch) {
+        const projectId = decodeURIComponent(reorderMatch[1]!);
+        const pipelineId = decodeURIComponent(reorderMatch[2]!);
+        const body = await readJsonBody(req);
+        reorderPipelineSteps(engine, projectId, pipelineId, (body.ordered_step_ids as string[]) ?? []);
+        broadcastEvent("pipeline.steps_reordered", projectId);
+        sendJson(res, 200, getPipelineWithSteps(engine, pipelineId));
         return;
       }
 
@@ -354,6 +427,16 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
         sendJson(res, 200, {
           permissions: listPermissions(engine, projectId, { agent_id: agentId, external_chat_id: chatId }),
         });
+        return;
+      }
+
+      const revokeOneMatch = path.match(/^\/api\/projects\/([^/]+)\/permissions\/([^/]+)\/revoke$/);
+      if (req.method === "POST" && revokeOneMatch) {
+        const projectId = decodeURIComponent(revokeOneMatch[1]!);
+        const grantId = decodeURIComponent(revokeOneMatch[2]!);
+        revokePermission(engine, projectId, grantId);
+        broadcastEvent("permission.revoked", projectId);
+        sendJson(res, 200, { grant_id: grantId, status: "revoked" });
         return;
       }
 

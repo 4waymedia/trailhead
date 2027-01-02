@@ -3,108 +3,58 @@ import {
   Activity,
   AlertCircle,
   ArrowLeftRight,
-  BarChart3,
-  BookOpen,
-  Bot,
   Check,
   CheckCircle2,
   ChevronRight,
   Clock,
   Copy,
   Eye,
-  Flag,
-  GitBranch,
-  History,
-  LayoutGrid,
-  ListTodo,
   Mountain,
   Plus,
   Search,
-  Settings,
-  ShieldCheck,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { DEMO_OVERVIEW, type OverviewPayload } from "./demoData.ts";
-
-type NavSection =
-  | "overview"
-  | "tasks"
-  | "lanes"
-  | "agents"
-  | "memory"
-  | "rules"
-  | "timeline"
-  | "checkpoints"
-  | "reports"
-  | "settings";
-
-const API_BASE = "http://127.0.0.1:47418";
-
-const DEMO_TOUR_STEPS: Array<{ id: NavSection; title: string; description: string }> = [
-  {
-    id: "overview",
-    title: "Project Overview",
-    description:
-      "Your Mission Control view: track Build Plan completion, verified vs. blocked tasks, active AI agents, and items needing attention in real time.",
-  },
-  {
-    id: "tasks",
-    title: "Classified Tasks",
-    description:
-      "Every task separates type (feature, bug, fix) from scope origin (baseline, expansion, unplanned) and requires verified completion—not just 'AI says done'.",
-  },
-  {
-    id: "lanes",
-    title: "Work Lanes",
-    description:
-      "Lanes isolate parallel workstreams (like Road network or Flight training) so multiple AI agents can work simultaneously without stepping on each other.",
-  },
-  {
-    id: "agents",
-    title: "Active Agents & Handoffs",
-    description:
-      "Monitor live Claude, Codex, and local model sessions, their WorkClaim file locks, and hand off stuck lanes without re-explaining context.",
-  },
-  {
-    id: "memory",
-    title: "Provenance-Ranked Memory",
-    description:
-      "Searchable architectural decisions and constraints ranked by authority (user mandate vs. agent observation) so agents never repeat failed attempts.",
-  },
-  {
-    id: "rules",
-    title: "Rules & Conflict Resolution",
-    description:
-      "View the active project ruleset and resolve any concurrent offline edits or rule conflicts flagged by the event journal.",
-  },
-  {
-    id: "timeline",
-    title: "Rule & Event Timeline",
-    description:
-      "Audit every immutable rule switch—when it changed, why it changed, and which version was active at any checkpoint.",
-  },
-  {
-    id: "checkpoints",
-    title: "Project Checkpoints",
-    description:
-      "Save named, verified states (linking rule version, Git revision, and event frontier) so you can compare what changed since your last working build.",
-  },
-  {
-    id: "reports",
-    title: "Insights & Reports",
-    description:
-      "Generate deterministic executive summaries, standups, scope-expansion metrics, and failure analyses directly from the Core Engine.",
-  },
-];
+import {
+  API_BASE,
+  checkHealth,
+  fetchOverview,
+  fetchPermissions,
+  fetchPipelines,
+  listProjects,
+  subscribeEvents,
+} from "./api/client.ts";
+import { Sidebar } from "./components/Sidebar.tsx";
+import { StartScreen } from "./components/StartScreen.tsx";
+import { TaskDetailDrawer } from "./components/TaskDetailDrawer.tsx";
+import { DEMO_OVERVIEW, DEMO_PERMISSIONS, DEMO_PIPELINE } from "./data/demoData.ts";
+import { DEMO_TOUR_STEPS } from "./data/tourSteps.ts";
+import type {
+  ConnectionState,
+  NavSection,
+  OverviewPayload,
+  PermissionGrantItem,
+  PipelineItem,
+  TaskItem,
+} from "./types.ts";
+import { PermissionsView } from "./views/PermissionsView.tsx";
+import { PipelineView } from "./views/PipelineView.tsx";
 
 export default function App() {
   const [nav, setNav] = useState<NavSection>("overview");
   const [showStartScreen, setShowStartScreen] = useState(true);
   const [tourStep, setTourStep] = useState<number | null>(null);
   const [demoMode, setDemoMode] = useState(true);
+  const [connectionState, setConnectionState] = useState<ConnectionState>("demo");
+
   const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([{ id: "gps_rally", name: "GPS Rally" }]);
-  const [selectedProjectId, setSelectedProjectId] = useState("gps_rally");
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(
+    () => localStorage.getItem("trailhead_selected_project") ?? "gps_rally"
+  );
   const [data, setData] = useState<OverviewPayload>(DEMO_OVERVIEW);
+  const [pipeline, setPipeline] = useState<PipelineItem>(DEMO_PIPELINE);
+  const [permissions, setPermissions] = useState<PermissionGrantItem[]>(DEMO_PERMISSIONS);
+  const [selectedTask, setSelectedTask] = useState<TaskItem | null>(null);
+
   const [search, setSearch] = useState("");
   const [showNewTask, setShowNewTask] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
@@ -117,6 +67,7 @@ export default function App() {
   const [bootResult, setBootResult] = useState<string | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [bootLoading, setBootLoading] = useState(false);
+
   const [ownerName, setOwnerName] = useState("Paul Gemignani");
   const [ownerRole, setOwnerRole] = useState("Project owner");
   const [dbLocation, setDbLocation] = useState<string>("");
@@ -124,114 +75,10 @@ export default function App() {
   const [mcpPath, setMcpPath] = useState<string>("packages/mcp/dist/index.js");
   const [dbSaveMsg, setDbSaveMsg] = useState<string | null>(null);
   const [copiedMcp, setCopiedMcp] = useState(false);
-  const [liveStatus, setLiveStatus] = useState<"demo" | "connected" | "offline">("demo");
 
-  const fetchLive = async (targetProjectId = selectedProjectId) => {
-    try {
-      const listRes = await fetch(`${API_BASE}/api/projects`);
-      let resolvedId = targetProjectId;
-      if (listRes.ok) {
-        const listJson = (await listRes.json()) as { projects: Array<{ id: string; name: string }> };
-        if (listJson.projects.length > 0) {
-          setProjects(listJson.projects);
-          if (!listJson.projects.some((p) => p.id === resolvedId)) {
-            resolvedId = listJson.projects[0]!.id;
-            setSelectedProjectId(resolvedId);
-          }
-        }
-      }
-
-      const res = await fetch(`${API_BASE}/api/projects/${encodeURIComponent(resolvedId)}/overview`);
-      if (!res.ok) throw new Error("Not found");
-      const json = (await res.json()) as Record<string, unknown>;
-      const stats = json.stats as Record<string, number>;
-      const effort = json.effort as Record<string, number>;
-      const project = json.project as OverviewPayload["project"];
-      const tasks = (json.tasks as Array<Record<string, unknown>>).map((t) => ({
-        id: String(t.id),
-        title: String(t.title),
-        lane: String(t.lane_id ?? "Unassigned"),
-        type: String(t.task_type),
-        scope: String(t.scope_origin),
-        priority: String(t.priority),
-        status: String(t.status),
-        verification: String(t.verification),
-      }));
-
-      setData({
-        project,
-        plan_label: `${project.name.toUpperCase()} / LIVE`,
-        plan_title: project.description || "Active Build Plan",
-        stats: {
-          verified: stats.verified_completed ?? 0,
-          in_progress: tasks.filter((t) => t.status === "active").length,
-          in_review: tasks.filter((t) => t.status === "review").length,
-          blocked: tasks.filter((t) => t.status === "blocked").length,
-          total: stats.total_tasks ?? 0,
-          pct: Math.round(effort.task_completion_pct ?? 0),
-        },
-        lanes: (json.lanes as Array<Record<string, unknown>>).map((l) => ({
-          id: String(l.id),
-          name: String(l.name),
-          verified: tasks.filter((t) => t.lane === l.id && t.verification === "passed").length,
-          total: tasks.filter((t) => t.lane === l.id).length,
-          status: String(l.status),
-        })),
-        agents: (json.active_sessions as Array<Record<string, unknown>>).map((s) => ({
-          id: String(s.session_id),
-          name: String(s.agent_id),
-          initials: String(s.agent_id).slice(0, 2).toUpperCase(),
-          lane: String(s.lane_id ?? "General"),
-          status: "Working",
-        })),
-        needs_attention: tasks
-          .filter((t) => t.status === "blocked" || t.status === "review")
-          .map((t) => ({
-            id: t.id,
-            title: t.title,
-            lane: t.lane,
-            agent: "Assigned",
-            status: t.status === "blocked" ? "Blocked" : "Review",
-          })),
-        recent_activity: (json.recent_events as Array<Record<string, unknown>>).map((e) => ({
-          id: String(e.id),
-          text: `${e.type} · ${e.entity_id}`,
-          time: String(e.wall_time).slice(11, 19),
-          kind: "verified",
-        })),
-        tasks,
-        memories: (json.memories as Array<Record<string, unknown>>).map((m) => ({
-          id: String(m.id),
-          kind: String(m.kind),
-          authority: String(m.authority),
-          content: String(m.content),
-        })),
-        rules: (json.rules as Array<Record<string, unknown>>).map((r) => ({
-          version: Number(r.version),
-          content: String(r.content),
-          change_reason: String(r.change_reason),
-          created_at: String(r.created_at),
-        })),
-        checkpoints: (json.checkpoints as Array<Record<string, unknown>>).map((c) => ({
-          checkpoint_id: String(c.checkpoint_id),
-          name: String(c.name),
-          rule_version: Number(c.rule_version),
-          verification_status: String(c.verification_status),
-          created_at: String(c.created_at),
-        })),
-        open_conflicts: (json.open_conflicts as Array<Record<string, unknown>>).map((c) => ({
-          conflict_id: String(c.conflict_id),
-          entity_type: String(c.entity_type),
-          entity_id: String(c.entity_id),
-          reason: String(c.reason),
-          status: String(c.status),
-        })),
-      });
-      setLiveStatus("connected");
-    } catch {
-      setLiveStatus("offline");
-    }
-  };
+  useEffect(() => {
+    localStorage.setItem("trailhead_selected_project", selectedProjectId);
+  }, [selectedProjectId]);
 
   useEffect(() => {
     const tauriInvoke = (window as unknown as { __TAURI_INTERNALS__?: { invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T> } })
@@ -252,6 +99,85 @@ export default function App() {
     return typeof selected === "string" ? selected : null;
   };
 
+  const loadLiveProject = async (targetId = selectedProjectId) => {
+    try {
+      const health = await checkHealth();
+      if (!health) {
+        setConnectionState("offline");
+        return;
+      }
+      const list = await listProjects();
+      let resolvedId = targetId;
+      if (list.length > 0) {
+        setProjects(list);
+        if (!list.some((p) => p.id === resolvedId)) {
+          resolvedId = list[0]!.id;
+          setSelectedProjectId(resolvedId);
+        }
+      }
+      const [overview, pipes, perms] = await Promise.all([
+        fetchOverview(resolvedId),
+        fetchPipelines(resolvedId),
+        fetchPermissions(resolvedId),
+      ]);
+      setData(overview);
+      setPipeline(
+        pipes[0] ?? {
+          pipeline_id: "none",
+          project_id: resolvedId,
+          name: `${overview.project.name} — Build Pipeline`,
+          original_prompt: overview.project.description,
+          active_step_id: null,
+          auto_advance: true,
+          status: "draft",
+          steps: [],
+        }
+      );
+      setPermissions(perms);
+      setConnectionState("live");
+    } catch {
+      setConnectionState("offline");
+    }
+  };
+
+  useEffect(() => {
+    if (demoMode) {
+      setData(DEMO_OVERVIEW);
+      setPipeline(DEMO_PIPELINE);
+      setPermissions(DEMO_PERMISSIONS);
+      setProjects([{ id: "gps_rally", name: "GPS Rally" }]);
+      setSelectedProjectId("gps_rally");
+      setConnectionState("demo");
+      return;
+    }
+
+    let cancelled = false;
+    const delays = [100, 200, 400, 800, 1600];
+    setConnectionState("starting");
+
+    (async () => {
+      for (const delay of delays) {
+        if (cancelled) return;
+        const ok = await checkHealth();
+        if (ok) {
+          await loadLiveProject(selectedProjectId);
+          return;
+        }
+        await new Promise((r) => setTimeout(r, delay));
+      }
+      if (!cancelled) setConnectionState("offline");
+    })();
+
+    const unsub = subscribeEvents(
+      () => void loadLiveProject(selectedProjectId),
+      () => setConnectionState("offline")
+    );
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [demoMode, selectedProjectId]);
+
   const handleSaveDbLocation = async (explicitDir?: string) => {
     setDbSaveMsg(null);
     const tauriInvoke = (window as unknown as { __TAURI_INTERNALS__?: { invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T> } })
@@ -263,26 +189,11 @@ export default function App() {
       setDbLocation(updated);
       setDbSaveMsg(`Database initialized at ${updated}`);
       setDbDirInput("");
-      if (!demoMode) await fetchLive(selectedProjectId);
+      if (!demoMode) await loadLiveProject(selectedProjectId);
     } catch (err) {
       setDbSaveMsg(err instanceof Error ? err.message : String(err));
     }
   };
-
-  useEffect(() => {
-    if (demoMode) {
-      setData(DEMO_OVERVIEW);
-      setProjects([{ id: "gps_rally", name: "GPS Rally" }]);
-      setSelectedProjectId("gps_rally");
-      setLiveStatus("demo");
-      return;
-    }
-    void fetchLive(selectedProjectId);
-    const es = new EventSource(`${API_BASE}/api/events`);
-    es.onmessage = () => void fetchLive(selectedProjectId);
-    es.onerror = () => setLiveStatus("offline");
-    return () => es.close();
-  }, [demoMode, selectedProjectId]);
 
   const handleBootstrapProject = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -311,33 +222,16 @@ export default function App() {
       setDemoMode(false);
       setTourStep(null);
       setSelectedProjectId(json.project_id);
-      setBootResult(
-        json.written_files.length > 0
-          ? `Bootstrapped ${json.project_id} & wrote ${json.written_files.length} AI files.`
-          : `Bootstrapped ${json.project_id}.`
-      );
       setBootName("");
       setBootDesc("");
       setBootDir("");
-      await fetchLive(json.project_id);
+      await loadLiveProject(json.project_id);
       setShowBootstrap(false);
     } catch {
-      setBootError(
-        `Could not reach Core API at ${API_BASE}. Make sure @trailhead/server is running (or rebuild the Tauri installer).`
-      );
+      setBootError(`Could not reach Core API at ${API_BASE}. Make sure @trailhead/server is running.`);
     } finally {
       setBootLoading(false);
     }
-  };
-
-  const handleResolveConflict = async (conflictId: string) => {
-    if (demoMode) return;
-    await fetch(`${API_BASE}/api/projects/${encodeURIComponent(data.project.id)}/conflicts/${encodeURIComponent(conflictId)}/resolve`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ resolution_note: "Resolved via Trailhead Desktop" }),
-    });
-    await fetchLive(selectedProjectId);
   };
 
   const handleCreateTask = async (e: React.FormEvent) => {
@@ -361,7 +255,7 @@ export default function App() {
         ],
       }));
     } else {
-      await fetch(`${API_BASE}/api/projects/${data.project.id}/tasks`, {
+      await fetch(`${API_BASE}/api/projects/${encodeURIComponent(data.project.id)}/tasks`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -370,205 +264,93 @@ export default function App() {
           scope_origin: newTaskScope,
         }),
       });
-      await fetchLive();
+      await loadLiveProject(selectedProjectId);
     }
     setNewTaskTitle("");
     setShowNewTask(false);
   };
 
-  const navGroup = (title: string, items: Array<{ id: NavSection; label: string; icon: typeof LayoutGrid; badge?: number }>) => (
-    <div className="mb-5">
-      <div className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">{title}</div>
-      <div className="space-y-1">
-        {items.map((item) => {
-          const Icon = item.icon;
-          const active = nav === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => {
-                setNav(item.id);
-                if (tourStep !== null) {
-                  const idx = DEMO_TOUR_STEPS.findIndex((s) => s.id === item.id);
-                  if (idx !== -1) setTourStep(idx);
-                }
-              }}
-              className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition ${
-                active ? "bg-blue-600 text-white" : "text-slate-300 hover:bg-slate-800 hover:text-white"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Icon className="w-4 h-4" />
-                {item.label}
-              </span>
-              {item.badge !== undefined && (
-                <span className="px-1.5 py-0.5 text-xs rounded bg-slate-700 text-slate-200">{item.badge}</span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
+  const handleUpdateTask = async (taskId: string, patch: { status?: string; verification?: string }) => {
+    if (demoMode) {
+      setData((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => (t.id === taskId ? { ...t, ...patch } : t)),
+      }));
+      setSelectedTask((prev) => (prev && prev.id === taskId ? { ...prev, ...patch } : prev));
+      return;
+    }
+    await fetch(`${API_BASE}/api/projects/${encodeURIComponent(data.project.id)}/tasks/${encodeURIComponent(taskId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    await loadLiveProject(selectedProjectId);
+    setSelectedTask((prev) => (prev && prev.id === taskId ? { ...prev, ...patch } : prev));
+  };
+
+  const handleResolveConflict = async (conflictId: string) => {
+    if (demoMode) return;
+    await fetch(
+      `${API_BASE}/api/projects/${encodeURIComponent(data.project.id)}/conflicts/${encodeURIComponent(conflictId)}/resolve`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resolution_note: "Resolved via Trailhead Desktop" }),
+      }
+    );
+    await loadLiveProject(selectedProjectId);
+  };
 
   if (showStartScreen) {
     return (
-      <div className="min-h-screen bg-[#0F1B2D] text-slate-100 flex items-center justify-center p-6">
-        <div className="max-w-2xl w-full bg-slate-900/80 border border-slate-800 rounded-3xl p-8 md:p-10 shadow-2xl space-y-8">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-blue-600 flex items-center justify-center">
-              <Mountain className="w-6 h-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight">Trailhead</h1>
-              <p className="text-sm text-slate-400">Portable AI Development Operating System</p>
-            </div>
-          </div>
-
-          <p className="text-slate-300 text-sm leading-relaxed">
-            Coordinate Claude, Codex, and local models with shared engineering memory, work claims, and verified progress.
-          </p>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <button
-              onClick={() => {
-                setDemoMode(true);
-                setNav("overview");
-                setTourStep(0);
-                setShowStartScreen(false);
-              }}
-              className="text-left p-5 rounded-2xl border border-slate-700 bg-slate-800/60 hover:bg-slate-800 hover:border-blue-500/60 transition group"
-            >
-              <div className="text-base font-semibold text-white mb-1 group-hover:text-blue-400">
-                Demo
-              </div>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Explore the GPS Rally sample workspace with lanes, active agents, rules, and checkpoints.
-              </p>
-            </button>
-
-            <button
-              onClick={async () => {
-                setDemoMode(false);
-                setTourStep(null);
-                setShowStartScreen(false);
-                try {
-                  const res = await fetch(`${API_BASE}/api/projects`);
-                  const json = res.ok ? ((await res.json()) as { projects: Array<{ id: string }> }) : { projects: [] };
-                  if (json.projects.length === 0) {
-                    setBootResult(null);
-                    setShowBootstrap(true);
-                  }
-                } catch {
-                  setBootResult(null);
-                  setShowBootstrap(true);
-                }
-              }}
-              className="text-left p-5 rounded-2xl border border-blue-500/50 bg-blue-600/20 hover:bg-blue-600/30 hover:border-blue-400 transition group"
-            >
-              <div className="text-base font-semibold text-white mb-1">
-                Begin
-              </div>
-              <p className="text-xs text-blue-200/80 leading-relaxed">
-                Connect to your live Core Engine, open an existing project, or bootstrap a new repository.
-              </p>
-            </button>
-          </div>
-        </div>
-      </div>
+      <StartScreen
+        onDemo={() => {
+          setDemoMode(true);
+          setNav("overview");
+          setTourStep(0);
+          setShowStartScreen(false);
+        }}
+        onBegin={async () => {
+          setDemoMode(false);
+          setTourStep(null);
+          setShowStartScreen(false);
+          const list = await listProjects().catch(() => []);
+          if (list.length === 0) {
+            setBootResult(null);
+            setBootError(null);
+            setShowBootstrap(true);
+          }
+        }}
+      />
     );
   }
 
   return (
     <div className="flex h-screen bg-slate-50 text-slate-900 overflow-hidden">
-      {/* Dark Navy Sidebar */}
-      <aside className="w-60 bg-[#0F1B2D] text-slate-100 flex flex-col justify-between p-4 shrink-0">
-        <div>
-          <button
-            onClick={() => setShowStartScreen(true)}
-            className="flex items-center gap-2.5 px-2 mb-5 w-full text-left hover:opacity-90 transition"
-            title="Return to Start Screen"
-          >
-            <div className="w-7 h-7 rounded-md bg-blue-600 flex items-center justify-center">
-              <Mountain className="w-4 h-4 text-white" />
-            </div>
-            <span className="text-lg font-bold tracking-tight">Trailhead</span>
-          </button>
+      <Sidebar
+        nav={nav}
+        onSelectNav={(id) => {
+          setNav(id);
+          if (tourStep !== null) {
+            const idx = DEMO_TOUR_STEPS.findIndex((s) => s.id === id);
+            if (idx !== -1) setTourStep(idx);
+          }
+        }}
+        onReturnStart={() => setShowStartScreen(true)}
+        projects={projects}
+        selectedProjectId={selectedProjectId}
+        onSelectProject={setSelectedProjectId}
+        onOpenBootstrap={() => {
+          setBootResult(null);
+          setBootError(null);
+          setShowBootstrap(true);
+        }}
+        connectionState={connectionState}
+        agentCount={data.agents.length}
+        ownerName={ownerName}
+        ownerRole={ownerRole}
+      />
 
-          <div className="px-3 py-2 mb-2 rounded-lg bg-slate-800/80 border border-slate-700/70 flex items-center justify-between gap-2 text-sm">
-            <select
-              value={selectedProjectId}
-              onChange={(e) => setSelectedProjectId(e.target.value)}
-              className="bg-transparent font-medium truncate focus:outline-none w-full text-slate-100"
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id} className="bg-slate-900 text-slate-100">
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <span className={`w-2 h-2 rounded-full shrink-0 ${liveStatus === "connected" ? "bg-emerald-400" : liveStatus === "demo" ? "bg-blue-400" : "bg-amber-400"}`} />
-          </div>
-          <button
-            onClick={() => {
-              setBootResult(null);
-              setBootError(null);
-              setShowBootstrap(true);
-            }}
-            className="w-full mb-5 px-3 py-1.5 rounded-lg border border-slate-700/80 text-xs font-medium text-slate-300 hover:bg-slate-800 flex items-center justify-center gap-1.5"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Bootstrap Project
-          </button>
-
-          {navGroup("Workspace", [
-            { id: "overview", label: "Overview", icon: LayoutGrid },
-            { id: "tasks", label: "Tasks", icon: ListTodo },
-            { id: "lanes", label: "Lanes", icon: GitBranch },
-            { id: "agents", label: "Agents", icon: Bot, badge: data.agents.length },
-          ])}
-
-          {navGroup("Knowledge", [
-            { id: "memory", label: "Memory", icon: BookOpen },
-            { id: "rules", label: "Rules", icon: ShieldCheck },
-            { id: "timeline", label: "Timeline", icon: History },
-            { id: "checkpoints", label: "Checkpoints", icon: Flag },
-          ])}
-
-          {navGroup("Insights", [{ id: "reports", label: "Reports", icon: BarChart3 }])}
-        </div>
-
-        <div className="pt-4 border-t border-slate-800 space-y-2">
-          <button
-            onClick={() => setNav("settings")}
-            className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-sm transition ${
-              nav === "settings" ? "bg-blue-600 text-white" : "text-slate-400 hover:bg-slate-800 hover:text-white"
-            }`}
-          >
-            <Settings className="w-4 h-4" />
-            <span>Settings</span>
-          </button>
-          <button
-            onClick={() => setNav("settings")}
-            className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-left hover:bg-slate-800 transition"
-          >
-            <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-xs font-bold shrink-0">
-              {ownerName
-                .split(" ")
-                .map((p) => p[0])
-                .join("")
-                .slice(0, 2)
-                .toUpperCase() || "PG"}
-            </div>
-            <div className="min-w-0">
-              <div className="text-sm font-medium leading-tight truncate">{ownerName}</div>
-              <div className="text-xs text-slate-400 truncate">{ownerRole}</div>
-            </div>
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Content */}
       <div className="flex-1 flex flex-col overflow-hidden">
         <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between shrink-0">
           <div className="text-sm text-slate-500">
@@ -579,10 +361,22 @@ export default function App() {
             <button
               onClick={() => setDemoMode((v) => !v)}
               className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
-                demoMode ? "bg-blue-50 text-blue-700 border-blue-200" : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                connectionState === "demo"
+                  ? "bg-blue-50 text-blue-700 border-blue-200"
+                  : connectionState === "live"
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  : connectionState === "starting"
+                  ? "bg-amber-50 text-amber-700 border-amber-200"
+                  : "bg-rose-50 text-rose-700 border-rose-200"
               }`}
             >
-              {demoMode ? "Demo data" : liveStatus === "connected" ? "Live Core API" : "API Offline"}
+              {connectionState === "demo"
+                ? "Demo data"
+                : connectionState === "live"
+                ? "Live Core API"
+                : connectionState === "starting"
+                ? "Starting Core Engine..."
+                : "API Offline"}
             </button>
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-2" />
@@ -636,10 +430,7 @@ export default function App() {
                     Finish Tour
                   </button>
                 )}
-                <button
-                  onClick={() => setTourStep(null)}
-                  className="px-2.5 py-1.5 rounded-lg text-xs text-blue-100 hover:text-white"
-                >
+                <button onClick={() => setTourStep(null)} className="px-2.5 py-1.5 rounded-lg text-xs text-blue-100 hover:text-white">
                   Skip
                 </button>
               </div>
@@ -648,7 +439,7 @@ export default function App() {
 
           <div className="flex items-center justify-between">
             <h1 className="text-2xl font-bold tracking-tight capitalize">
-              {nav === "overview" ? "Project overview" : nav}
+              {nav === "overview" ? "Project overview" : nav === "pipeline" ? "Build timeline" : nav}
             </h1>
             <div className="flex items-center gap-2.5">
               <button
@@ -670,25 +461,20 @@ export default function App() {
 
           {nav === "overview" && (
             <>
-              {/* Hero Banner */}
               <div className="rounded-2xl bg-gradient-to-r from-[#EEF4FF] via-[#DCE9FF] to-[#CFE0FC] border border-blue-200/70 p-6 flex items-center justify-between">
                 <div className="max-w-lg">
-                  <div className="text-xs font-semibold tracking-wider text-blue-700 uppercase mb-1">
-                    {data.plan_label}
-                  </div>
+                  <div className="text-xs font-semibold tracking-wider text-blue-700 uppercase mb-1">{data.plan_label}</div>
                   <div className="text-2xl font-bold text-slate-900 mb-4">{data.plan_title}</div>
                   <div className="w-80 h-2 bg-blue-200 rounded-full overflow-hidden mb-2">
                     <div className="h-full bg-blue-600 rounded-full" style={{ width: `${data.stats.pct}%` }} />
                   </div>
                   <div className="text-sm text-slate-700">
-                    <span className="font-semibold">{data.stats.pct}% complete</span> · {data.stats.verified} of{" "}
-                    {data.stats.total} tasks verified
+                    <span className="font-semibold">{data.stats.pct}% complete</span> · {data.stats.verified} of {data.stats.total} tasks verified
                   </div>
                 </div>
                 <Mountain className="w-24 h-24 text-blue-500/40 hidden md:block" />
               </div>
 
-              {/* 4 KPI Cards */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 {[
                   { label: "Verified", val: data.stats.verified, icon: CheckCircle2, color: "text-emerald-600 bg-emerald-50" },
@@ -711,10 +497,8 @@ export default function App() {
                 })}
               </div>
 
-              {/* Main 2-Column Grid */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="lg:col-span-2 space-y-6">
-                  {/* Work Lanes */}
                   <div className="bg-white rounded-xl border border-slate-200 p-5">
                     <div className="flex items-center justify-between mb-4">
                       <h2 className="font-semibold text-base">Work lanes</h2>
@@ -746,7 +530,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Needs Attention */}
                   <div className="bg-white rounded-xl border border-slate-200 p-5">
                     <div className="flex items-center justify-between mb-4">
                       <h2 className="font-semibold text-base">Needs attention</h2>
@@ -776,7 +559,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Right Column */}
                 <div className="space-y-6">
                   <div className="bg-white rounded-xl border border-slate-200 p-5">
                     <div className="flex items-center justify-between mb-4">
@@ -826,6 +608,24 @@ export default function App() {
             </>
           )}
 
+          {nav === "pipeline" && (
+            <PipelineView
+              projectId={data.project.id}
+              pipeline={pipeline}
+              demoMode={demoMode}
+              onUpdatePipeline={setPipeline}
+            />
+          )}
+
+          {nav === "permissions" && (
+            <PermissionsView
+              projectId={data.project.id}
+              permissions={permissions}
+              demoMode={demoMode}
+              onUpdatePermissions={setPermissions}
+            />
+          )}
+
           {nav === "tasks" && (
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
               <table className="w-full text-sm text-left">
@@ -843,7 +643,7 @@ export default function App() {
                   {data.tasks
                     .filter((t) => t.title.toLowerCase().includes(search.toLowerCase()))
                     .map((t) => (
-                      <tr key={t.id}>
+                      <tr key={t.id} onClick={() => setSelectedTask(t)} className="hover:bg-slate-50 cursor-pointer">
                         <td className="py-3 px-4 font-mono text-xs">{t.id}</td>
                         <td className="py-3 px-4 font-medium">{t.title}</td>
                         <td className="py-3 px-4 text-xs text-slate-600">{t.type} · {t.scope}</td>
@@ -891,16 +691,22 @@ export default function App() {
                   ))}
                 </div>
               )}
-              {data.rules.map((r) => (
-                <div key={r.version} className="bg-white rounded-xl border border-slate-200 p-4">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-semibold text-blue-600">Rule v{r.version}</span>
-                    <span className="text-xs text-slate-400">{r.created_at}</span>
-                  </div>
-                  <div className="text-sm font-medium text-slate-900 mb-1">{r.content}</div>
-                  <div className="text-xs text-slate-500">Reason: {r.change_reason}</div>
+              {data.rules.length === 0 ? (
+                <div className="bg-white rounded-xl border border-slate-200 p-6 text-sm text-slate-500">
+                  No rules recorded yet — create your first rule via MCP or CLI.
                 </div>
-              ))}
+              ) : (
+                data.rules.map((r) => (
+                  <div key={r.version} className="bg-white rounded-xl border border-slate-200 p-4">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-semibold text-blue-600">Rule v{r.version}</span>
+                      <span className="text-xs text-slate-400">{r.created_at}</span>
+                    </div>
+                    <div className="text-sm font-medium text-slate-900 mb-1">{r.content}</div>
+                    <div className="text-xs text-slate-500">Reason: {r.change_reason}</div>
+                  </div>
+                ))
+              )}
             </div>
           )}
 
@@ -956,7 +762,7 @@ export default function App() {
                 <div className="text-xs text-slate-600 space-y-1">
                   <div>Endpoint: <code className="bg-slate-100 px-1.5 py-0.5 rounded">{API_BASE}</code></div>
                   <div>Streamable HTTP MCP: <code className="bg-slate-100 px-1.5 py-0.5 rounded">{API_BASE}/mcp</code></div>
-                  <div>Status: <span className="font-semibold capitalize">{liveStatus}</span></div>
+                  <div>Status: <span className="font-semibold capitalize">{connectionState}</span></div>
                   {dbLocation && (
                     <div>Active SQLite DB: <code className="bg-slate-100 px-1.5 py-0.5 rounded break-all">{dbLocation}</code></div>
                   )}
@@ -1047,7 +853,12 @@ export default function App() {
         </main>
       </div>
 
-      {/* Bootstrap Project Modal */}
+      <TaskDetailDrawer
+        task={selectedTask}
+        onClose={() => setSelectedTask(null)}
+        onUpdateTask={handleUpdateTask}
+      />
+
       {showBootstrap && (
         <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50">
           <form onSubmit={handleBootstrapProject} className="bg-white rounded-2xl border border-slate-200 p-6 w-full max-w-md space-y-4">
@@ -1097,7 +908,6 @@ export default function App() {
         </div>
       )}
 
-      {/* New Task Modal */}
       {showNewTask && (
         <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50">
           <form onSubmit={handleCreateTask} className="bg-white rounded-2xl border border-slate-200 p-6 w-full max-w-md space-y-4">

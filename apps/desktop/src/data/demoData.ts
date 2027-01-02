@@ -1,25 +1,4 @@
-export interface OverviewPayload {
-  project: { id: string; name: string; description: string; architecture: string; claim_policy: string };
-  plan_label: string;
-  plan_title: string;
-  stats: {
-    verified: number;
-    in_progress: number;
-    in_review: number;
-    blocked: number;
-    total: number;
-    pct: number;
-  };
-  lanes: Array<{ id: string; name: string; verified: number; total: number; status: string }>;
-  agents: Array<{ id: string; name: string; initials: string; lane: string; status: string }>;
-  needs_attention: Array<{ id: string; title: string; lane: string; agent: string; status: "Blocked" | "Review" }>;
-  recent_activity: Array<{ id: string; text: string; time: string; kind: "review" | "verified" | "rule" | "checkpoint" }>;
-  tasks: Array<{ id: string; title: string; lane: string; type: string; scope: string; priority: string; status: string; verification: string }>;
-  memories: Array<{ id: string; kind: string; authority: string; content: string }>;
-  rules: Array<{ version: number; content: string; change_reason: string; created_at: string }>;
-  checkpoints: Array<{ checkpoint_id: string; name: string; rule_version: number; verification_status: string; created_at: string }>;
-  open_conflicts: Array<{ conflict_id: string; entity_type: string; entity_id: string; reason: string; status: string }>;
-}
+import type { OverviewPayload, PermissionGrantItem, PipelineItem } from "../types.ts";
 
 export const DEMO_OVERVIEW: OverviewPayload = {
   project: {
@@ -74,3 +53,101 @@ export const DEMO_OVERVIEW: OverviewPayload = {
   ],
   open_conflicts: [],
 };
+
+export const DEMO_PIPELINE: PipelineItem = {
+  pipeline_id: "pipe_demo",
+  project_id: "gps_rally",
+  name: "World simulation — Build Plan v3",
+  original_prompt:
+    "Build a world simulation with continuous road intersections, crosswind flight training, and precision physics checks.",
+  active_step_id: "step_3",
+  auto_advance: true,
+  status: "paused",
+  steps: [
+    {
+      step_id: "step_1",
+      pipeline_id: "pipe_demo",
+      stage_name: "01 · Architecture & Rules",
+      order_index: 0,
+      kind: "ooda_observe",
+      title: "Index road graph & intersection constraints",
+      assigned_agent: "claude",
+      lane_id: "road_network",
+      prompt_or_command: "Inspect road graph solver and summarize constraints",
+      status: "passed",
+    },
+    {
+      step_id: "step_2",
+      pipeline_id: "pipe_demo",
+      stage_name: "02 · Road & Flight Physics",
+      order_index: 1,
+      kind: "ooda_act",
+      title: "Model lift and crosswind drift",
+      assigned_agent: "codex",
+      lane_id: "flight_training",
+      prompt_or_command: "Implement crosswind vector solver",
+      status: "passed",
+    },
+    {
+      step_id: "step_3",
+      pipeline_id: "pipe_demo",
+      stage_name: "02 · Road & Flight Physics",
+      order_index: 2,
+      kind: "step",
+      title: "Simulate crosswind drift",
+      assigned_agent: "codex",
+      lane_id: "flight_training",
+      prompt_or_command: "Run crosswind simulation against Reid-Hillview approach",
+      status: "running",
+    },
+    {
+      step_id: "step_4",
+      pipeline_id: "pipe_demo",
+      stage_name: "02 · Road & Flight Physics",
+      order_index: 3,
+      kind: "shell_check",
+      title: "Tune touchdown response & run test suite",
+      assigned_agent: "qwen",
+      lane_id: "vehicle_physics",
+      prompt_or_command: "pnpm test",
+      status: "pending",
+    },
+    {
+      step_id: "step_5",
+      pipeline_id: "pipe_demo",
+      stage_name: "03 · Verification Gate",
+      order_index: 4,
+      kind: "human_gate",
+      title: "Owner sign-off on crosswind & ramp continuity",
+      assigned_agent: "human",
+      lane_id: null,
+      prompt_or_command: "Approve verified test runs before checkpoint",
+      status: "pending",
+    },
+  ],
+};
+
+export const DEMO_PERMISSIONS: PermissionGrantItem[] = [
+  {
+    grant_id: "grant_01",
+    project_id: "gps_rally",
+    agent_id: "claude_01",
+    session_id: "session_claude",
+    external_chat_id: "chat_flight_01",
+    capability: "update_task",
+    scope: "lane:flight_training",
+    status: "active",
+    granted_at: "2027-01-01T17:10:00Z",
+  },
+  {
+    grant_id: "grant_02",
+    project_id: "gps_rally",
+    agent_id: "codex_01",
+    session_id: "session_codex",
+    external_chat_id: "chat_roads_02",
+    capability: "claim_resource",
+    scope: "roads/*",
+    status: "active",
+    granted_at: "2027-01-01T17:12:00Z",
+  },
+];
