@@ -68,7 +68,7 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
       res.writeHead(204, {
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type,Authorization,mcp-session-id",
+        "Access-Control-Allow-Headers": "Content-Type,Authorization,mcp-session-id,ai_agent,x-trailhead-agent,x-trailhead-app",
         "Access-Control-Expose-Headers": "mcp-session-id",
       });
       res.end();
@@ -90,7 +90,17 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
       if (path === "/mcp") {
         res.setHeader("Access-Control-Allow-Origin", "*");
         res.setHeader("Access-Control-Expose-Headers", "mcp-session-id");
+        res.setHeader(
+          "Access-Control-Allow-Headers",
+          "Content-Type,Authorization,mcp-session-id,ai_agent,x-trailhead-agent,x-trailhead-app"
+        );
         const sessionId = req.headers["mcp-session-id"] as string | undefined;
+        const headerAgent =
+          (req.headers["ai_agent"] as string | undefined) ??
+          (req.headers["x-trailhead-agent"] as string | undefined);
+        const headerApp =
+          (req.headers["x-trailhead-app"] as string | undefined) ??
+          (req.headers["app"] as string | undefined);
 
         if (req.method === "POST") {
           const body = await readJsonBody(req);
@@ -116,7 +126,7 @@ export function createTrailheadHttpServer(options: TrailheadHttpServerOptions): 
           }
 
           await transport.handleRequest(req, res, body);
-          broadcastEvent("mcp.activity", "all");
+          broadcastEvent(headerAgent ? `mcp.activity:${headerAgent}${headerApp ? `@${headerApp}` : ""}` : "mcp.activity", "all");
           return;
         }
 
