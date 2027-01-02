@@ -169,12 +169,26 @@ fn resolve_db_path(app: &tauri::AppHandle) -> PathBuf {
             }
         }
     }
-    if let Ok(data_dir) = app.path().app_data_dir() {
+    // Default to Documents/Trailhead/trailhead.db (visible, persistent user folder), falling back to app_data_dir
+    let default_db = if let Ok(doc_dir) = app.path().document_dir() {
+        let dir = strip_verbatim(doc_dir).join("Trailhead");
+        let _ = std::fs::create_dir_all(&dir);
+        dir.join("trailhead.db")
+    } else if let Ok(data_dir) = app.path().app_data_dir() {
         let clean = strip_verbatim(data_dir);
         let _ = std::fs::create_dir_all(&clean);
-        return clean.join("trailhead.db");
+        clean.join("trailhead.db")
+    } else {
+        PathBuf::from("trailhead.db")
+    };
+
+    if let Some(parent) = cfg_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
     }
-    PathBuf::from("trailhead.db")
+    let cfg_json = serde_json::json!({ "db_path": default_db.to_string_lossy().to_string() });
+    let _ = std::fs::write(&cfg_path, serde_json::to_string_pretty(&cfg_json).unwrap());
+
+    default_db
 }
 
 fn spawn_server_with_db(app: &tauri::AppHandle, db_path: &PathBuf) -> Option<Child> {

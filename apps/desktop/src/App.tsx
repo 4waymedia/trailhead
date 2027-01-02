@@ -77,8 +77,10 @@ export default function App() {
   const [copiedMcp, setCopiedMcp] = useState(false);
 
   useEffect(() => {
-    localStorage.setItem("trailhead_selected_project", selectedProjectId);
-  }, [selectedProjectId]);
+    if (!demoMode) {
+      localStorage.setItem("trailhead_selected_project", selectedProjectId);
+    }
+  }, [demoMode, selectedProjectId]);
 
   useEffect(() => {
     const tauriInvoke = (window as unknown as { __TAURI_INTERNALS__?: { invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T> } })
@@ -107,13 +109,19 @@ export default function App() {
         return;
       }
       const list = await listProjects();
+      if (list.length === 0) {
+        setProjects([]);
+        setConnectionState("live");
+        setBootResult(null);
+        setBootError(null);
+        setShowBootstrap(true);
+        return;
+      }
       let resolvedId = targetId;
-      if (list.length > 0) {
-        setProjects(list);
-        if (!list.some((p) => p.id === resolvedId)) {
-          resolvedId = list[0]!.id;
-          setSelectedProjectId(resolvedId);
-        }
+      setProjects(list);
+      if (!list.some((p) => p.id === resolvedId)) {
+        resolvedId = list[0]!.id;
+        setSelectedProjectId(resolvedId);
       }
       const [overview, pipes, perms] = await Promise.all([
         fetchOverview(resolvedId),
@@ -310,16 +318,12 @@ export default function App() {
           setTourStep(0);
           setShowStartScreen(false);
         }}
-        onBegin={async () => {
+        onBegin={() => {
+          const saved = localStorage.getItem("trailhead_selected_project");
+          if (saved) setSelectedProjectId(saved);
           setDemoMode(false);
           setTourStep(null);
           setShowStartScreen(false);
-          const list = await listProjects().catch(() => []);
-          if (list.length === 0) {
-            setBootResult(null);
-            setBootError(null);
-            setShowBootstrap(true);
-          }
         }}
       />
     );
